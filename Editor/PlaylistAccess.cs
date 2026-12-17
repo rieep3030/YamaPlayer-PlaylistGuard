@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEditor;
+using UnityEngine;
 using Yamadev.YamaStream;
 using Yamadev.YamaStream.Script;
 using YamaPlaylistGuard.Core;
@@ -27,6 +28,36 @@ namespace YamaPlaylistGuard
                 if (li != null) results.Add(li);
             }
             return results;
+        }
+
+        public static PlayList CreatePlaylist(PlayListContainer container, string name)
+        {
+            const string action = "YamaPlaylistGuard: プレイリスト作成";
+            Undo.IncrementCurrentGroup();
+            int group = Undo.GetCurrentGroup();
+            Undo.SetCurrentGroupName(action);
+            try
+            {
+                var obj = new GameObject(name);
+                Undo.RegisterCreatedObjectUndo(obj, action);
+                Undo.SetTransformParent(obj.transform, container.transform, action);
+                GameObjectUtility.EnsureUniqueNameForSibling(obj);
+                var playlist = Undo.AddComponent<PlayList>(obj);
+                using (var so = new SerializedObject(playlist))
+                {
+                    so.FindProperty("playListName").stringValue = name;
+                    so.FindProperty("YouTubePlayListID").stringValue = "";
+                    so.FindProperty("tracks").arraySize = 0;
+                    so.ApplyModifiedProperties();
+                }
+                Undo.CollapseUndoOperations(group);
+                return playlist;
+            }
+            catch
+            {
+                Undo.RevertAllDownToGroup(group);
+                throw;
+            }
         }
 
         /// <summary>追加先の曲の重複判定キー → プレイリスト名。</summary>

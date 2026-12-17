@@ -17,7 +17,7 @@ static class Program
     static int Main()
     {
         UrlKeyTests();
-        BulkParserTests();
+        TrackDraftTests();
         PlannerTests();
         HistoryTests();
         Console.WriteLine("passed " + _passed + ", failed " + _failed);
@@ -59,19 +59,37 @@ static class Program
         Eq("null", null, UrlKey.From(null));
     }
 
-    static void BulkParserTests()
+    static void TrackDraftTests()
     {
-        List<InputTrack> r = BulkInputParser.Parse("https://youtu.be/dQw4w9WgXcQ\r\n\r\n  https://example.com/a.mp4\t曲A  \n\t\nhttps://youtu.be/aaaaaaaaaaa\tタイトル\tタブ入り");
-        Eq("bulk count", 3, r.Count);
-        Eq("bulk 1 url", "https://youtu.be/dQw4w9WgXcQ", r[0].Url);
-        Eq("bulk 1 title", "", r[0].Title);
-        Eq("bulk 1 line", 1, r[0].Line);
-        Eq("bulk 2 url", "https://example.com/a.mp4", r[1].Url);
-        Eq("bulk 2 title", "曲A", r[1].Title);
-        Eq("bulk 2 line", 3, r[1].Line);
-        Eq("bulk 3 title keeps later tabs", "タイトル\tタブ入り", r[2].Title);
-        Eq("bulk 3 line", 5, r[2].Line);
-        Eq("bulk empty", 0, BulkInputParser.Parse("").Count);
+        var a = new TrackDraft();
+        var b = new TrackDraft();
+        a.ChangeUrl(" https://youtu.be/dQw4w9WgXcQ ");
+        b.ChangeUrl("https://example.com/a.mp4");
+        int first = a.Revision;
+        Eq("automatic title", true, a.ApplyTitle(first, "曲A"));
+        Eq("independent titles", "", b.Title);
+        b.EditTitle(" 曲B ");
+        a.EditTitle("編集後");
+        Eq("manual title protected", false, a.ApplyTitle(first, "遅い応答"));
+        var rows = new List<TrackDraft> { a, new TrackDraft(), b };
+        var inputs = TrackDraft.Collect(rows);
+        Eq("ignore empty row", 2, inputs.Count);
+        Eq("trim URL", "https://youtu.be/dQw4w9WgXcQ", inputs[0].Url);
+        Eq("edited title", "編集後", inputs[0].Title);
+        Eq("trim title", "曲B", inputs[1].Title);
+        Eq("keep visible line", 3, inputs[1].Line);
+        a.ChangeUrl("https://youtu.be/aaaaaaaaaaa");
+        Eq("clear previous title", "", a.Title);
+        Eq("ignore previous response", false, a.ApplyTitle(first, "古い動画"));
+        Eq("new response", true, a.ApplyTitle(a.Revision, "新しい動画"));
+        Eq("immutable snapshot", "編集後", inputs[0].Title);
+        int second = a.Revision;
+        a.ChangeUrl("");
+        rows.RemoveAt(0);
+        Eq("removed row response", false, a.ApplyTitle(second, "削除した動画"));
+        Eq("renumber", 2, TrackDraft.Collect(rows)[0].Line);
+        Eq("other row intact", "曲B", TrackDraft.Collect(rows)[0].Title);
+        Eq("single line", 0, b.Snapshot(0).Line);
     }
 
     static void PlannerTests()

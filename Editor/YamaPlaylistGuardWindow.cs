@@ -33,21 +33,31 @@ namespace YamaPlaylistGuard
         PlayList _target;
         string _targetId;
         string _legacyName;
-        Texture2D _thumbnail;
-        int _previewVersion;
-        string _thumbnailStatus;
         string _historyError;
+        string _newName = "";
 
-        // 1件ずつ追加
-        string _url = "";
-        string _title = "";
-        bool _titleEditedByUser;
-        string _pendingFetchVideoId;
-        double _fetchAt;
-        string _singleTitleStatus = "";
+        class Row
+        {
+            public readonly TrackDraft Draft = new TrackDraft();
+            public string PendingId;
+            public double FetchAt;
+            public Texture2D Thumbnail;
+            public string Status = "";
+            public string ImageStatus = "";
 
-        // 一括追加
-        string _bulkText = "";
+            public void Reset(string url)
+            {
+                Draft.ChangeUrl(url);
+                if (Thumbnail != null) UnityEngine.Object.DestroyImmediate(Thumbnail);
+                Thumbnail = null;
+                Status = ImageStatus = "";
+                PendingId = UrlKey.TryGetYouTubeVideoId(url);
+                FetchAt = EditorApplication.timeSinceStartup + TitleFetchDelaySeconds;
+            }
+        }
+
+        readonly Row _single = new Row();
+        readonly List<Row> _rows = new List<Row> { new Row() };
         Vector2 _bulkScroll;
 
         // 結果
@@ -65,6 +75,7 @@ namespace YamaPlaylistGuard
 
         void OnEnable()
         {
+            minSize = new Vector2(450, 380);
             ReloadHistory();
             if (_player == null)
             {
@@ -77,7 +88,8 @@ namespace YamaPlaylistGuard
         void OnDisable()
         {
             EditorApplication.update -= OnEditorUpdate;
-            ClearPreview();
+            _single.Reset("");
+            foreach (var row in _rows) row.Reset("");
         }
 
         void ReloadHistory()
@@ -142,9 +154,37 @@ namespace YamaPlaylistGuard
             _player = (YamaPlayer)EditorGUILayout.ObjectField("YamaPlayer", _player, typeof(YamaPlayer), true);
 
             List<PlayList> playlists = PlaylistAccess.GetPlaylists(_player);
-            if (_player != null && playlists.Count == 0)
+            if (_player != null)
             {
-                EditorGUILayout.HelpBox("このYamaPlayerにプレイリストがありません。YamaPlayerのPlaylist Editorで作成してください。", MessageType.Warning);
+                var container = _player.GetComponentInChildren<PlayListContainer>(true);
+                if (container == null || container.transform.childCount == 0 || EditorUtility.IsPersistent(_player))
+                {
+                    EditorGUILayout.HelpBox("シーン上の標準の PlayListContainer を持つ YamaPlayer を選んでください。", MessageType.Warning);
+                }
+                else
+                {
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        _newName = EditorGUILayout.TextField("新規プレイリスト名", _newName);
+                        string name = _newName.Trim();
+                        bool exists = playlists.Any(p => p.PlayListName == name);
+                        using (new EditorGUI.DisabledScope(name.Length == 0 || exists || EditorApplication.isPlaying))
+                        {
+                            if (GUILayout.Button("作成", GUILayout.Width(64)))
+                            {
+                                var created = PlaylistAccess.CreatePlaylist(container, name);
+                                playlists = PlaylistAccess.GetPlaylists(_player);
+                                _playlistIndex = playlists.IndexOf(created);
+                                _newName = "";
+                                GUI.FocusControl(null);
+                                _resultSummary = "「" + name + "」を作成しました。シーンを保存してください。";
+                                _resultLines.Clear();
+                            }
+                        }
+                    }
+                    if (_newName.Trim().Length > 0 && playlists.Any(p => p.PlayListName == _newName.Trim()))
+                        EditorGUILayout.HelpBox("同名のプレイリストがあります。", MessageType.Warning);
+                }
             }
             if (playlists.Count > 0)
             {
@@ -183,57 +223,79 @@ namespace YamaPlaylistGuard
             }
         }
 
+        void DrawRow(Row row)
+        {
+            var draft = row.Draft;
+            using (new EditorGUILayout.HorizontalScope(EditorStyles.helpBox))
+            {
+                using (new EditorGUILayout.VerticalScope(GUILayout.ExpandWidth(true)))
+                {
+                    float oldWidth = EditorGUIUtility.labelWidth;
+                    EditorGUIUtility.labelWidth = 60;
+                    string url = EditorGUILayout.TextField("URL", draft.Url);
+                    if (url != draft.Url) row.Reset(url);
+                    string title = EditorGUILayout.TextField("タイトル", draft.Title);
+                    if (title != draft.Title)
+                    {
+                        draft.EditTitle(title);
+                        row.Status = "";
+                    }
+                    EditorGUIUtility.labelWidth = oldWidth;
+                    if (row.Status.Length > 0)
+                        EditorGUILayout.LabelField(row.Status, EditorStyles.wordWrappedMiniLabel);
+                }
+                Rect rect = GUILayoutUtility.GetRect(112, 84, GUILayout.Width(112), GUILayout.Height(84));
+                if (row.Thumbnail != null) GUI.DrawTexture(rect, row.Thumbnail, ScaleMode.ScaleToFit);
+                else GUI.Box(rect, row.ImageStatus);
+            }
+        }
+
         void DrawSingle()
         {
             EditorGUILayout.LabelField("1件ずつ追加", EditorStyles.boldLabel);
-
-            EditorGUI.BeginChangeCheck();
-            _url = EditorGUILayout.TextField("URL", _url);
-            if (EditorGUI.EndChangeCheck()) OnSingleUrlChanged();
-
-            EditorGUI.BeginChangeCheck();
-            _title = EditorGUILayout.TextField("タイトル", _title);
-            if (EditorGUI.EndChangeCheck())
-            {
-                // 取得中に手入力したタイトルを保護する。
-                _titleEditedByUser = !string.IsNullOrEmpty(_title);
-                _singleTitleStatus = "";
-            }
-            if (!string.IsNullOrEmpty(_singleTitleStatus)) EditorGUILayout.LabelField(" ", _singleTitleStatus, EditorStyles.miniLabel);
-
-            if (_thumbnail != null)
-            {
-                Rect rect = GUILayoutUtility.GetRect(0, 150, GUILayout.ExpandWidth(true));
-                GUI.DrawTexture(rect, _thumbnail, ScaleMode.ScaleToFit);
-            }
-            if (!string.IsNullOrEmpty(_thumbnailStatus))
-                EditorGUILayout.LabelField(_thumbnailStatus, EditorStyles.miniLabel);
-
+            DrawRow(_single);
             string check = DescribeSingleDuplicate();
             if (check != null) EditorGUILayout.HelpBox(check, MessageType.Warning);
-
-            using (new EditorGUI.DisabledScope(!CanAdd() || string.IsNullOrWhiteSpace(_url)))
+            using (new EditorGUI.DisabledScope(!CanAdd() || string.IsNullOrWhiteSpace(_single.Draft.Url)))
             {
                 if (GUILayout.Button("追加"))
-                {
-                    InputTrack input = new InputTrack { Url = _url.Trim(), Title = _title.Trim(), Line = 0 };
-                    RunAdd(new List<InputTrack> { input }, clearSingleOnSuccess: true);
-                }
+                    RunAdd(new List<InputTrack> { _single.Draft.Snapshot(0) }, true);
             }
         }
 
         void DrawBulk()
         {
             EditorGUILayout.LabelField("一括追加", EditorStyles.boldLabel);
-            EditorGUILayout.LabelField("1行に「URL」または「URL[Tab]タイトル」。タイトルが空のYouTube動画は自動で取得します。", EditorStyles.wordWrappedMiniLabel);
-            _bulkScroll = EditorGUILayout.BeginScrollView(_bulkScroll, GUILayout.Height(120));
-            _bulkText = EditorGUILayout.TextArea(_bulkText, GUILayout.ExpandHeight(true));
-            EditorGUILayout.EndScrollView();
-            using (new EditorGUI.DisabledScope(!CanAdd() || string.IsNullOrWhiteSpace(_bulkText)))
+            int remove = -1;
+            _bulkScroll = EditorGUILayout.BeginScrollView(_bulkScroll, GUILayout.Height(Mathf.Min(300, _rows.Count * 100 + 8)));
+            for (int i = 0; i < _rows.Count; i++)
             {
-                if (GUILayout.Button("一括追加"))
+                using (new EditorGUILayout.HorizontalScope())
                 {
-                    RunAdd(BulkInputParser.Parse(_bulkText), clearSingleOnSuccess: false);
+                    EditorGUILayout.LabelField((i + 1).ToString(), GUILayout.Width(26));
+                    DrawRow(_rows[i]);
+                    if (GUILayout.Button("−", GUILayout.Width(26))) remove = i;
+                }
+            }
+            EditorGUILayout.EndScrollView();
+            if (remove >= 0)
+            {
+                GUI.FocusControl(null);
+                _rows[remove].Reset("");
+                if (_rows.Count > 1) _rows.RemoveAt(remove);
+            }
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (GUILayout.Button("＋ 行を追加", GUILayout.Width(110)))
+                {
+                    GUI.FocusControl(null);
+                    _rows.Add(new Row());
+                    _bulkScroll.y = float.MaxValue;
+                }
+                using (new EditorGUI.DisabledScope(!CanAdd() || !_rows.Any(r => !string.IsNullOrWhiteSpace(r.Draft.Url))))
+                {
+                    if (GUILayout.Button("一括追加"))
+                        RunAdd(TrackDraft.Collect(_rows.Select(r => r.Draft)), false);
                 }
             }
         }
@@ -256,9 +318,9 @@ namespace YamaPlaylistGuard
 
         string DescribeSingleDuplicate()
         {
-            if (_history == null || string.IsNullOrWhiteSpace(_url)) return null;
+            if (_history == null || string.IsNullOrWhiteSpace(_single.Draft.Url)) return null;
             List<PlanItem> plan = AddPlanner.Plan(
-                new[] { new InputTrack { Url = _url } },
+                new[] { _single.Draft.Snapshot(0) },
                 _history,
                 PlaylistAccess.ReadTrackKeys(_target));
             return plan[0].Status == PlanStatus.Add ? null : "追加できません：" + Describe(plan[0]);
@@ -266,37 +328,19 @@ namespace YamaPlaylistGuard
 
         // ------------------------------------------------------ タイトル自動取得
 
-        void OnSingleUrlChanged()
-        {
-            ClearPreview();
-            _titleEditedByUser = false;
-            _title = "";
-            _singleTitleStatus = "";
-            _pendingFetchVideoId = UrlKey.TryGetYouTubeVideoId(_url);
-            _fetchAt = EditorApplication.timeSinceStartup + TitleFetchDelaySeconds;
-        }
-
         void OnEditorUpdate()
         {
-            if (_pendingFetchVideoId == null || EditorApplication.timeSinceStartup < _fetchAt) return;
-            string videoId = _pendingFetchVideoId;
-            _pendingFetchVideoId = null;
-            FetchThumbnail(videoId, _previewVersion);
-            if (!_titleEditedByUser) FetchSingleTitle(videoId, _previewVersion);
+            StartPreview(_single);
+            foreach (var row in _rows) StartPreview(row);
         }
 
-        void ClearPreview()
+        void StartPreview(Row row)
         {
-            _previewVersion++;
-            _pendingFetchVideoId = null;
-            _thumbnailStatus = "";
-            if (_thumbnail != null) DestroyImmediate(_thumbnail);
-            _thumbnail = null;
-        }
-
-        void FetchThumbnail(string videoId, int version)
-        {
-            _thumbnailStatus = "サムネイル取得中…";
+            if (row.PendingId == null || EditorApplication.timeSinceStartup < row.FetchAt) return;
+            string videoId = row.PendingId;
+            row.PendingId = null;
+            int revision = row.Draft.Revision;
+            row.ImageStatus = "取得中…";
             var request = UnityWebRequestTexture.GetTexture(
                 "https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg", true);
             request.timeout = 10;
@@ -304,31 +348,23 @@ namespace YamaPlaylistGuard
             {
                 using (request)
                 {
-                    if (this == null || version != _previewVersion) return;
+                    if (this == null || revision != row.Draft.Revision) return;
                     if (request.result == UnityWebRequest.Result.Success)
-                        _thumbnail = DownloadHandlerTexture.GetContent(request);
-                    _thumbnailStatus = _thumbnail == null ? "サムネイルを取得できませんでした。" : "";
+                        row.Thumbnail = DownloadHandlerTexture.GetContent(request);
+                    row.ImageStatus = row.Thumbnail == null ? "画像取得失敗" : "";
                     Repaint();
                 }
             };
+            if (!row.Draft.Edited) FetchTitle(row, videoId, revision);
+            Repaint();
         }
 
-        async void FetchSingleTitle(string videoId, int version)
+        async void FetchTitle(Row row, string videoId, int revision)
         {
-            _singleTitleStatus = "タイトル取得中…";
-            Repaint();
-            YouTubeTitleFetcher.Result r = await YouTubeTitleFetcher.FetchAsync(videoId);
-            // 取得中にURLが変わった・手入力された場合は反映しない
-            if (this == null || version != _previewVersion || _titleEditedByUser) return;
-            if (r.Title != null)
-            {
-                _title = r.Title;
-                _singleTitleStatus = "YouTubeから取得しました";
-            }
-            else
-            {
-                _singleTitleStatus = r.Error + "。タイトルを手入力できます。";
-            }
+            row.Status = "タイトル取得中…";
+            var result = await YouTubeTitleFetcher.FetchAsync(videoId);
+            if (this == null || !row.Draft.ApplyTitle(revision, result.Title)) return;
+            row.Status = result.Title == null ? result.Error + "。手入力できます。" : "";
             Repaint();
         }
 
@@ -403,11 +439,7 @@ namespace YamaPlaylistGuard
 
                 if (clearSingleOnSuccess && toAdd.Count > 0)
                 {
-                    ClearPreview();
-                    _url = "";
-                    _title = "";
-                    _titleEditedByUser = false;
-                    _singleTitleStatus = "";
+                    _single.Reset("");
                     GUI.FocusControl(null);
                 }
             }
