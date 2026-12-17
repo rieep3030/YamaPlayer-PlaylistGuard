@@ -245,7 +245,49 @@ namespace YamaPlaylistGuard
                 {
                     if (GUILayout.Button("既存の曲を履歴に取り込む", GUILayout.ExpandWidth(false))) ImportExistingTracks();
                 }
+                GUILayout.FlexibleSpace();
+                using (new EditorGUI.DisabledScope(_history == null || _history.Count == 0))
+                {
+                    Color previous = GUI.backgroundColor;
+                    GUI.backgroundColor = new Color(1f, 0.65f, 0.65f);
+                    bool reset = GUILayout.Button("履歴をリセット", GUILayout.ExpandWidth(false));
+                    GUI.backgroundColor = previous;
+                    if (reset) ResetHistory();
+                }
             }
+        }
+
+        void ResetHistory()
+        {
+            // 他のプレイリストに対する外部の変更を上書きしないよう、最新のファイルから作る。
+            HistoryData latest = HistoryFile.Load(out string error);
+            if (error != null)
+            {
+                EditorUtility.DisplayDialog("履歴の読み込みに失敗しました", error, "OK");
+                return;
+            }
+            var current = new HistoryIndex(latest, _targetId, _legacyName);
+            if (current.Count == 0)
+            {
+                ReloadHistory();
+                return;
+            }
+            string message = "「" + _target.PlayListName + "」の履歴 " + current.Count +
+                " 件を削除しますか？\nプレイリストの曲は残ります。この操作は取り消せません。";
+            if (current.IncludesLegacy)
+                message += "\n旧版で同名のリストと共有していた履歴も削除されます。";
+            if (!EditorUtility.DisplayDialog("履歴をリセット", message, "リセットする", "キャンセル")) return;
+
+            var remaining = current.WithoutCurrentPlaylist();
+            if (!HistoryFile.Save(remaining, out error))
+            {
+                EditorUtility.DisplayDialog("履歴のリセットに失敗しました", error, "OK");
+                return;
+            }
+            _data = remaining.Data;
+            _history = remaining;
+            _resultSummary = "「" + _target.PlayListName + "」の履歴をリセットしました。";
+            _resultLines.Clear();
         }
 
         const float RowHeight = 94;
@@ -327,7 +369,18 @@ namespace YamaPlaylistGuard
 
         void DrawBulk()
         {
+            var last = _rows[_rows.Count - 1];
+            int revision = last.Draft.Revision;
             _bulkList.DoLayoutList();
+            // 描画中はリストを変更しない。手動での削除や並べ替えも維持する。
+            if (last == _rows[_rows.Count - 1] && last.Draft.NeedsNextRow(revision))
+            {
+                int selected = _bulkList.index;
+                _rows.Add(new Row());
+                InitializeBulkList();
+                _bulkList.index = selected;
+                Repaint();
+            }
             using (new EditorGUI.DisabledScope(!CanAdd() || !_rows.Any(r => !string.IsNullOrWhiteSpace(r.Draft.Url))))
             {
                 if (GUILayout.Button("一括追加"))

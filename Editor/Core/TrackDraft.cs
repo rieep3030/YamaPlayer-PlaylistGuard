@@ -10,6 +10,11 @@ namespace YamaPlaylistGuard.Core
         public int Revision { get; private set; }
         public bool Edited { get; private set; }
 
+        public bool NeedsNextRow(int previousRevision)
+        {
+            return Revision != previousRevision && !string.IsNullOrWhiteSpace(Url);
+        }
+
         public void ChangeUrl(string url)
         {
             Revision++;

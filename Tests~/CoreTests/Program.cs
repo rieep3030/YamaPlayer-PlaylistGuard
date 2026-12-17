@@ -61,6 +61,13 @@ static class Program
 
     static void TrackDraftTests()
     {
+        var last = new TrackDraft();
+        last.ChangeUrl("  ");
+        Eq("whitespace does not append", false, last.NeedsNextRow(0));
+        int before = last.Revision;
+        last.ChangeUrl("https://example.com/v");
+        Eq("paste appends", true, last.NeedsNextRow(before));
+        Eq("repaint does not append", false, last.NeedsNextRow(last.Revision));
         var a = new TrackDraft();
         var b = new TrackDraft();
         a.ChangeUrl(" https://youtu.be/dQw4w9WgXcQ ");
@@ -149,6 +156,14 @@ static class Program
         Eq("reload B", HistoryIndex.SourceImported, new HistoryIndex(h.Data, "B").Find("yt:dQw4w9WgXcQ").source);
         Eq("third playlist", 0, new HistoryIndex(h.Data, "C").Count);
 
+        var reset = h.WithoutCurrentPlaylist();
+        Eq("reset current", 0, reset.Count);
+        Eq("reset keeps same name other ID", 1, new HistoryIndex(reset.Data, "B").Count);
+        Eq("reset original intact", 1, new HistoryIndex(h.Data, "A").Count);
+        Eq("reset allows re-add", PlanStatus.Add, AddPlanner.Plan(input, reset, new Dictionary<string, string>())[0].Status);
+        Eq("reset keeps live check", PlanStatus.SkipInPlaylist, AddPlanner.Plan(input, reset,
+            new Dictionary<string, string> { { "yt:dQw4w9WgXcQ", "PL" } })[0].Status);
+
         // 壊れた要素・重複キーを含むデータからの復元
         HistoryData d = new HistoryData();
         d.entries.Add(null);
@@ -160,6 +175,10 @@ static class Program
         Eq("load keeps first", "first", h2.Find("yt:aaaaaaaaaaa").playlist);
         Eq("legacy second", "second", new HistoryIndex(d, "B", "second").Find("yt:aaaaaaaaaaa").playlist);
         Eq("ambiguous legacy", 0, new HistoryIndex(d, "B").Count);
+        Eq("legacy warning", true, h2.IncludesLegacy);
+        var cleared = h2.WithoutCurrentPlaylist();
+        Eq("legacy reset", 0, cleared.Count);
+        Eq("legacy other kept", 1, new HistoryIndex(cleared.Data, "B", "second").Count);
         Eq("null data", 0, new HistoryIndex(null, "A").Count);
     }
 }

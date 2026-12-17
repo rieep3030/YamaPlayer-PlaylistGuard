@@ -37,22 +37,40 @@ namespace YamaPlaylistGuard.Core
         readonly Dictionary<string, HistoryEntry> _byKey = new Dictionary<string, HistoryEntry>();
 
         readonly string _playlistId;
+        readonly string _legacyName;
 
         public HistoryIndex(HistoryData data, string playlistId, string legacyName = null)
         {
             _playlistId = playlistId;
+            _legacyName = legacyName;
             _data = data ?? new HistoryData();
             if (_data.entries == null) _data.entries = new List<HistoryEntry>();
             foreach (HistoryEntry e in _data.entries)
             {
-                if (e == null || string.IsNullOrEmpty(e.key)) continue;
-                if (string.IsNullOrEmpty(e.playlistId))
-                {
-                    if (legacyName == null || e.playlist != legacyName) continue;
-                }
-                else if (e.playlistId != playlistId) continue;
+                if (!Matches(e)) continue;
                 if (!_byKey.ContainsKey(e.key)) _byKey.Add(e.key, e);
             }
+        }
+
+        bool Matches(HistoryEntry entry)
+        {
+            if (entry == null || string.IsNullOrEmpty(entry.key)) return false;
+            return string.IsNullOrEmpty(entry.playlistId)
+                ? _legacyName != null && entry.playlist == _legacyName
+                : entry.playlistId == _playlistId;
+        }
+
+        public bool IncludesLegacy => _data.entries.Exists(e => Matches(e) && string.IsNullOrEmpty(e.playlistId));
+
+        // 保存が成功するまで元の履歴は変更しない。
+        public HistoryIndex WithoutCurrentPlaylist()
+        {
+            var remaining = new HistoryData
+            {
+                version = _data.version,
+                entries = _data.entries.FindAll(e => !Matches(e))
+            };
+            return new HistoryIndex(remaining, _playlistId, _legacyName);
         }
 
         public HistoryData Data { get { return _data; } }
