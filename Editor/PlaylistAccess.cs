@@ -29,19 +29,16 @@ namespace YamaPlaylistGuard
             return results;
         }
 
-        /// <summary>全プレイリストの曲の重複判定キー → 最初に見つかったプレイリスト名。</summary>
-        public static Dictionary<string, string> ReadTrackKeys(IEnumerable<PlayList> playlists)
+        /// <summary>追加先の曲の重複判定キー → プレイリスト名。</summary>
+        public static Dictionary<string, string> ReadTrackKeys(PlayList target)
         {
-            Dictionary<string, string> results = new Dictionary<string, string>();
-            foreach (PlayList li in playlists)
+            var results = new Dictionary<string, string>();
+            if (target.Tracks == null) return results;
+            foreach (PlaylistTrack track in target.Tracks)
             {
-                if (li == null || li.Tracks == null) continue;
-                foreach (PlaylistTrack track in li.Tracks)
-                {
-                    if (track == null) continue;
-                    string key = UrlKey.From(track.Url);
-                    if (key != null && !results.ContainsKey(key)) results.Add(key, li.PlayListName);
-                }
+                if (track == null) continue;
+                string key = UrlKey.From(track.Url);
+                if (key != null) results[key] = target.PlayListName;
             }
             return results;
         }

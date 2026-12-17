@@ -20,6 +20,7 @@ namespace YamaPlaylistGuard.Core
         public string title;
         /// <summary>追加先（または取り込み元）のプレイリスト名。</summary>
         public string playlist;
+        public string playlistId;
         /// <summary>記録日時（UTC、ISO 8601）。</summary>
         public string recordedAt;
         /// <summary>"added"＝このツールで追加 / "imported"＝既存の曲を取り込み。</summary>
@@ -35,13 +36,21 @@ namespace YamaPlaylistGuard.Core
         readonly HistoryData _data;
         readonly Dictionary<string, HistoryEntry> _byKey = new Dictionary<string, HistoryEntry>();
 
-        public HistoryIndex(HistoryData data)
+        readonly string _playlistId;
+
+        public HistoryIndex(HistoryData data, string playlistId, string legacyName = null)
         {
+            _playlistId = playlistId;
             _data = data ?? new HistoryData();
             if (_data.entries == null) _data.entries = new List<HistoryEntry>();
             foreach (HistoryEntry e in _data.entries)
             {
                 if (e == null || string.IsNullOrEmpty(e.key)) continue;
+                if (string.IsNullOrEmpty(e.playlistId))
+                {
+                    if (legacyName == null || e.playlist != legacyName) continue;
+                }
+                else if (e.playlistId != playlistId) continue;
                 if (!_byKey.ContainsKey(e.key)) _byKey.Add(e.key, e);
             }
         }
@@ -71,6 +80,7 @@ namespace YamaPlaylistGuard.Core
                 url = url.Trim(),
                 title = title ?? "",
                 playlist = playlist ?? "",
+                playlistId = _playlistId,
                 recordedAt = utcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"),
                 source = source,
             };

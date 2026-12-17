@@ -21,11 +21,11 @@ namespace YamaPlaylistGuard
         /// 履歴を読み込む。ファイルがなければ空の履歴を返す。
         /// 読み込みに失敗したら null を返し、error に理由を入れる（壊れたファイルを上書きしないため）。
         /// </summary>
-        public static HistoryIndex Load(out string error)
+        public static HistoryData Load(out string error)
         {
             error = null;
             string path = FullPath;
-            if (!File.Exists(path)) return new HistoryIndex(new HistoryData());
+            if (!File.Exists(path)) return new HistoryData();
             try
             {
                 string json = File.ReadAllText(path, Encoding.UTF8);
@@ -35,7 +35,7 @@ namespace YamaPlaylistGuard
                     error = "履歴ファイルの内容が空か、JSONとして読めません: " + RelativePath;
                     return null;
                 }
-                return new HistoryIndex(data);
+                return data;
             }
             catch (Exception ex)
             {

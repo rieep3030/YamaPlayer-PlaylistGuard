@@ -76,7 +76,7 @@ static class Program
 
     static void PlannerTests()
     {
-        HistoryIndex h = new HistoryIndex(new HistoryData());
+        HistoryIndex h = new HistoryIndex(new HistoryData(), "A");
         h.Record("https://youtu.be/hhhhhhhhhhh", "履歴の曲", "PL1", HistoryIndex.SourceAdded, new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc));
         Dictionary<string, string> current = new Dictionary<string, string> { { "yt:ppppppppppp", "PL2" } };
 
@@ -107,7 +107,7 @@ static class Program
 
     static void HistoryTests()
     {
-        HistoryIndex h = new HistoryIndex(new HistoryData());
+        HistoryIndex h = new HistoryIndex(new HistoryData(), "A");
         DateTime t = new DateTime(2026, 12, 17, 0, 0, 0, DateTimeKind.Utc);
         Eq("record new", true, h.Record(" https://youtu.be/dQw4w9WgXcQ ", "T", "PL", HistoryIndex.SourceAdded, t));
         Eq("record same video other form", false, h.Record("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "T", "PL", HistoryIndex.SourceAdded, t));
@@ -116,15 +116,25 @@ static class Program
         Eq("stored url trimmed", "https://youtu.be/dQw4w9WgXcQ", h.Data.entries[0].url);
         Eq("stored time", "2026-12-17T00:00:00Z", h.Data.entries[0].recordedAt);
 
+        var other = new HistoryIndex(h.Data, "B");
+        var input = new[] { new InputTrack { Url = "https://youtu.be/dQw4w9WgXcQ" } };
+        Eq("other playlist allowed", PlanStatus.Add, AddPlanner.Plan(input, other, new Dictionary<string, string>())[0].Status);
+        Eq("same display name", true, other.Record(input[0].Url, "T", "PL", HistoryIndex.SourceImported, t));
+        Eq("reload A", HistoryIndex.SourceAdded, new HistoryIndex(h.Data, "A").Find("yt:dQw4w9WgXcQ").source);
+        Eq("reload B", HistoryIndex.SourceImported, new HistoryIndex(h.Data, "B").Find("yt:dQw4w9WgXcQ").source);
+        Eq("third playlist", 0, new HistoryIndex(h.Data, "C").Count);
+
         // 壊れた要素・重複キーを含むデータからの復元
         HistoryData d = new HistoryData();
         d.entries.Add(null);
         d.entries.Add(new HistoryEntry { key = "" });
         d.entries.Add(new HistoryEntry { key = "yt:aaaaaaaaaaa", playlist = "first" });
         d.entries.Add(new HistoryEntry { key = "yt:aaaaaaaaaaa", playlist = "second" });
-        HistoryIndex h2 = new HistoryIndex(d);
+        HistoryIndex h2 = new HistoryIndex(d, "A", "first");
         Eq("load count", 1, h2.Count);
         Eq("load keeps first", "first", h2.Find("yt:aaaaaaaaaaa").playlist);
-        Eq("null data", 0, new HistoryIndex(null).Count);
+        Eq("legacy second", "second", new HistoryIndex(d, "B", "second").Find("yt:aaaaaaaaaaa").playlist);
+        Eq("ambiguous legacy", 0, new HistoryIndex(d, "B").Count);
+        Eq("null data", 0, new HistoryIndex(null, "A").Count);
     }
 }
