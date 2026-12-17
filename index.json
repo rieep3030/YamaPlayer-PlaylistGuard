@@ -1,0 +1,21 @@
+{
+  "name": "YamaPlaylistGuard",
+  "id": "io.github.rieep3030.yamaplayer-playlistguard",
+  "url": "https://raw.githubusercontent.com/rieep3030/YamaPlayer-PlaylistGuard/vpm/index.json",
+  "packages": {
+    "io.github.rieep3030.yamaplayer-playlistaddon": {
+      "versions": {
+        "0.1.0": {
+          "name": "io.github.rieep3030.yamaplayer-playlistaddon",
+          "displayName": "YamaPlaylistGuard",
+          "version": "0.1.0",
+          "unity": "2022.3",
+          "description": "YamaPlayer 1.5.22 のプレイリストに、一度入れた曲を重複して追加しないためのエディタ拡張。",
+          "hideInEditor": false,
+          "url": "https://raw.githubusercontent.com/rieep3030/YamaPlayer-PlaylistGuard/vpm/YamaPlaylistGuard-0.1.0.zip",
+          "zipSHA256": "631abeaa635dd7d5e69b1e7fd7598c0866b55223fefee40866a99c7294b25103"
+        }
+      }
+    }
+  }
+}
