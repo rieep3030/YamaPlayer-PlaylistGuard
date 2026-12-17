@@ -12,7 +12,7 @@ VRChat向け動画プレイヤー YamaPlayer のプレイリストに、**一度
 Unityの Package Manager →「+」→「Add package from git URL...」に、このリポジトリのURLを入力します。
 
 ```
-https://github.com/<owner>/<repo>.git
+https://github.com/rieep3030/YamaPlayer-PlaylistAddon.git
 ```
 
 または、cloneしたフォルダをUnityプロジェクトの `Packages/` の下に置きます。
