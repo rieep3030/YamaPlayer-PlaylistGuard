@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
+using UnityEditorInternal;
 using UnityEngine;
 using UnityEngine.Networking;
 using Yamadev.YamaStream;
@@ -34,6 +35,7 @@ namespace YamaPlaylistGuard
         string _targetId;
         string _legacyName;
         string _historyError;
+        bool _creating;
         string _newName = "";
 
         class Row
@@ -58,7 +60,7 @@ namespace YamaPlaylistGuard
 
         readonly Row _single = new Row();
         readonly List<Row> _rows = new List<Row> { new Row() };
-        Vector2 _bulkScroll;
+        ReorderableList _bulkList;
 
         // 結果
         bool _busy;
@@ -75,6 +77,7 @@ namespace YamaPlaylistGuard
 
         void OnEnable()
         {
+            InitializeBulkList();
             minSize = new Vector2(450, 380);
             ReloadHistory();
             if (_player == null)
@@ -110,7 +113,7 @@ namespace YamaPlaylistGuard
 
         void SelectHistory(List<PlayList> playlists)
         {
-            _target = playlists.Count == 0 ? null : playlists[_playlistIndex];
+            _target = _creating || playlists.Count == 0 ? null : playlists[_playlistIndex];
             if (_data == null || _target == null)
             {
                 _history = null;
@@ -151,48 +154,38 @@ namespace YamaPlaylistGuard
         void DrawTarget()
         {
             EditorGUILayout.LabelField("追加先", EditorStyles.boldLabel);
-            _player = (YamaPlayer)EditorGUILayout.ObjectField("YamaPlayer", _player, typeof(YamaPlayer), true);
+            var player = (YamaPlayer)EditorGUILayout.ObjectField("YamaPlayer", _player, typeof(YamaPlayer), true);
+            if (player != _player)
+            {
+                _player = player;
+                _playlistIndex = 0;
+                _creating = false;
+                _newName = "";
+            }
 
-            List<PlayList> playlists = PlaylistAccess.GetPlaylists(_player);
+            var playlists = PlaylistAccess.GetPlaylists(_player);
             if (_player != null)
             {
                 var container = _player.GetComponentInChildren<PlayListContainer>(true);
-                if (container == null || container.transform.childCount == 0 || EditorUtility.IsPersistent(_player))
-                {
+                bool valid = container != null && container.transform.childCount > 0 && !EditorUtility.IsPersistent(_player);
+                if (!valid)
                     EditorGUILayout.HelpBox("シーン上の標準の PlayListContainer を持つ YamaPlayer を選んでください。", MessageType.Warning);
-                }
-                else
-                {
-                    using (new EditorGUILayout.HorizontalScope())
-                    {
-                        _newName = EditorGUILayout.TextField("新規プレイリスト名", _newName);
-                        string name = _newName.Trim();
-                        bool exists = playlists.Any(p => p.PlayListName == name);
-                        using (new EditorGUI.DisabledScope(name.Length == 0 || exists || EditorApplication.isPlaying))
-                        {
-                            if (GUILayout.Button("作成", GUILayout.Width(64)))
-                            {
-                                var created = PlaylistAccess.CreatePlaylist(container, name);
-                                playlists = PlaylistAccess.GetPlaylists(_player);
-                                _playlistIndex = playlists.IndexOf(created);
-                                _newName = "";
-                                GUI.FocusControl(null);
-                                _resultSummary = "「" + name + "」を作成しました。シーンを保存してください。";
-                                _resultLines.Clear();
-                            }
-                        }
-                    }
-                    if (_newName.Trim().Length > 0 && playlists.Any(p => p.PlayListName == _newName.Trim()))
-                        EditorGUILayout.HelpBox("同名のプレイリストがあります。", MessageType.Warning);
-                }
-            }
-            if (playlists.Count > 0)
-            {
-                string[] names = playlists.Select((p, i) =>
+
+                bool canCreate = valid && !EditorApplication.isPlaying;
+                if (!canCreate) _creating = false;
+                var names = playlists.Select((p, i) =>
                     (i + 1) + ". " + p.PlayListName + " (" + (p.Tracks != null ? p.Tracks.Length : 0) + ")" +
-                    (p.gameObject.activeSelf ? "" : " [非アクティブ]")).ToArray();
-                _playlistIndex = Mathf.Clamp(_playlistIndex, 0, playlists.Count - 1);
-                _playlistIndex = EditorGUILayout.Popup("プレイリスト", _playlistIndex, names);
+                    (p.gameObject.activeSelf ? "" : " [非アクティブ]")).ToList();
+                if (names.Count == 0) names.Add("プレイリストなし");
+                _playlistIndex = Mathf.Clamp(_playlistIndex, 0, names.Count - 1);
+                int createIndex = names.Count;
+                if (canCreate) names.Add("＋ 新規作成…");
+                int choice = EditorGUILayout.Popup("プレイリスト", _creating ? createIndex : _playlistIndex, names.ToArray());
+                _creating = canCreate && choice == createIndex;
+                if (_creating)
+                    DrawCreatePlaylist(container, playlists);
+                else
+                    _playlistIndex = choice;
             }
             SelectHistory(playlists);
             _modeIndex = EditorGUILayout.Popup("プレイヤー種別", _modeIndex, ModeLabels);
@@ -200,6 +193,38 @@ namespace YamaPlaylistGuard
             EditorGUILayout.HelpBox(
                 "YamaPlayer本体の「Playlist Editor」を未保存のまま開いていると、そちらで保存したときに、このツールで追加した曲が上書きされます。先に本体のエディタを保存するか閉じてください。",
                 MessageType.Info);
+        }
+
+        void DrawCreatePlaylist(PlayListContainer container, List<PlayList> playlists)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                _newName = EditorGUILayout.TextField("新規プレイリスト名", _newName);
+                string name = _newName.Trim();
+                bool exists = playlists.Any(p => p.PlayListName == name);
+                using (new EditorGUI.DisabledScope(name.Length == 0 || exists))
+                {
+                    if (GUILayout.Button("作成", GUILayout.Width(56)))
+                    {
+                        var created = PlaylistAccess.CreatePlaylist(container, name);
+                        playlists.Add(created);
+                        _playlistIndex = playlists.Count - 1;
+                        _resultSummary = "「" + name + "」を作成しました。シーンを保存してください。";
+                        _resultLines.Clear();
+                        EndCreatePlaylist();
+                    }
+                }
+                if (GUILayout.Button("キャンセル", GUILayout.Width(84))) EndCreatePlaylist();
+            }
+            if (_creating && _newName.Trim().Length > 0 && playlists.Any(p => p.PlayListName == _newName.Trim()))
+                EditorGUILayout.HelpBox("同名のプレイリストがあります。", MessageType.Warning);
+        }
+
+        void EndCreatePlaylist()
+        {
+            _creating = false;
+            _newName = "";
+            GUI.FocusControl(null);
         }
 
         void DrawHistory()
@@ -223,37 +248,38 @@ namespace YamaPlaylistGuard
             }
         }
 
-        void DrawRow(Row row)
+        const float RowHeight = 94;
+
+        void DrawRow(Rect rect, Row row)
         {
             var draft = row.Draft;
-            using (new EditorGUILayout.HorizontalScope(EditorStyles.helpBox))
+            var preview = new Rect(rect.xMax - 116, rect.y + 5, 112, 84);
+            var field = new Rect(rect.x + 4, rect.y + 7, rect.width - 128, EditorGUIUtility.singleLineHeight);
+            float oldWidth = EditorGUIUtility.labelWidth;
+            EditorGUIUtility.labelWidth = 60;
+            string url = EditorGUI.TextField(field, "URL", draft.Url);
+            if (url != draft.Url) row.Reset(url);
+            field.y += field.height + 4;
+            string title = EditorGUI.TextField(field, "タイトル", draft.Title);
+            EditorGUIUtility.labelWidth = oldWidth;
+            if (title != draft.Title)
             {
-                using (new EditorGUILayout.VerticalScope(GUILayout.ExpandWidth(true)))
-                {
-                    float oldWidth = EditorGUIUtility.labelWidth;
-                    EditorGUIUtility.labelWidth = 60;
-                    string url = EditorGUILayout.TextField("URL", draft.Url);
-                    if (url != draft.Url) row.Reset(url);
-                    string title = EditorGUILayout.TextField("タイトル", draft.Title);
-                    if (title != draft.Title)
-                    {
-                        draft.EditTitle(title);
-                        row.Status = "";
-                    }
-                    EditorGUIUtility.labelWidth = oldWidth;
-                    if (row.Status.Length > 0)
-                        EditorGUILayout.LabelField(row.Status, EditorStyles.wordWrappedMiniLabel);
-                }
-                Rect rect = GUILayoutUtility.GetRect(112, 84, GUILayout.Width(112), GUILayout.Height(84));
-                if (row.Thumbnail != null) GUI.DrawTexture(rect, row.Thumbnail, ScaleMode.ScaleToFit);
-                else GUI.Box(rect, row.ImageStatus);
+                draft.EditTitle(title);
+                row.Status = "";
             }
+            field.y += field.height + 4;
+            field.height = rect.yMax - field.y - 4;
+            EditorGUI.LabelField(field, new GUIContent(row.Status, row.Status), EditorStyles.wordWrappedMiniLabel);
+            if (row.Thumbnail != null) GUI.DrawTexture(preview, row.Thumbnail, ScaleMode.ScaleToFit);
+            else GUI.Box(preview, row.ImageStatus);
         }
 
         void DrawSingle()
         {
             EditorGUILayout.LabelField("1件ずつ追加", EditorStyles.boldLabel);
-            DrawRow(_single);
+            Rect rect = EditorGUILayout.GetControlRect(false, RowHeight);
+            GUI.Box(rect, GUIContent.none, EditorStyles.helpBox);
+            DrawRow(rect, _single);
             string check = DescribeSingleDuplicate();
             if (check != null) EditorGUILayout.HelpBox(check, MessageType.Warning);
             using (new EditorGUI.DisabledScope(!CanAdd() || string.IsNullOrWhiteSpace(_single.Draft.Url)))
@@ -263,40 +289,49 @@ namespace YamaPlaylistGuard
             }
         }
 
-        void DrawBulk()
+        void InitializeBulkList()
         {
-            EditorGUILayout.LabelField("一括追加", EditorStyles.boldLabel);
-            int remove = -1;
-            _bulkScroll = EditorGUILayout.BeginScrollView(_bulkScroll, GUILayout.Height(Mathf.Min(300, _rows.Count * 100 + 8)));
-            for (int i = 0; i < _rows.Count; i++)
+            _bulkList = new ReorderableList(_rows, typeof(Row), true, true, true, true)
             {
-                using (new EditorGUILayout.HorizontalScope())
+                elementHeight = RowHeight,
+                index = 0,
+                drawHeaderCallback = rect =>
                 {
-                    EditorGUILayout.LabelField((i + 1).ToString(), GUILayout.Width(26));
-                    DrawRow(_rows[i]);
-                    if (GUILayout.Button("−", GUILayout.Width(26))) remove = i;
-                }
-            }
-            EditorGUILayout.EndScrollView();
-            if (remove >= 0)
-            {
-                GUI.FocusControl(null);
-                _rows[remove].Reset("");
-                if (_rows.Count > 1) _rows.RemoveAt(remove);
-            }
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                if (GUILayout.Button("＋ 行を追加", GUILayout.Width(110)))
+                    EditorGUI.LabelField(rect, "一括追加", EditorStyles.boldLabel);
+                    var count = new Rect(rect.xMax - 48, rect.y, 48, EditorGUIUtility.singleLineHeight);
+                    EditorGUI.LabelField(count, _rows.Count.ToString(), EditorStyles.numberField);
+                },
+                drawElementCallback = (rect, index, active, focused) =>
+                {
+                    if (GUI.enabled && Event.current.type == EventType.MouseDown && rect.Contains(Event.current.mousePosition))
+                        _bulkList.index = index;
+                    DrawRow(rect, _rows[index]);
+                },
+                onAddCallback = list =>
                 {
                     GUI.FocusControl(null);
                     _rows.Add(new Row());
-                    _bulkScroll.y = float.MaxValue;
-                }
-                using (new EditorGUI.DisabledScope(!CanAdd() || !_rows.Any(r => !string.IsNullOrWhiteSpace(r.Draft.Url))))
+                    list.index = _rows.Count - 1;
+                },
+                onRemoveCallback = list =>
                 {
-                    if (GUILayout.Button("一括追加"))
-                        RunAdd(TrackDraft.Collect(_rows.Select(r => r.Draft)), false);
-                }
+                    GUI.FocusControl(null);
+                    int index = list.index;
+                    _rows[index].Reset("");
+                    if (_rows.Count > 1) _rows.RemoveAt(index);
+                    list.index = Mathf.Min(index, _rows.Count - 1);
+                },
+                onReorderCallback = list => GUI.FocusControl(null)
+            };
+        }
+
+        void DrawBulk()
+        {
+            _bulkList.DoLayoutList();
+            using (new EditorGUI.DisabledScope(!CanAdd() || !_rows.Any(r => !string.IsNullOrWhiteSpace(r.Draft.Url))))
+            {
+                if (GUILayout.Button("一括追加"))
+                    RunAdd(TrackDraft.Collect(_rows.Select(r => r.Draft)), false);
             }
         }
 

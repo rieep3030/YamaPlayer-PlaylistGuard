@@ -78,6 +78,13 @@ static class Program
         Eq("edited title", "編集後", inputs[0].Title);
         Eq("trim title", "曲B", inputs[1].Title);
         Eq("keep visible line", 3, inputs[1].Line);
+        rows.Reverse();
+        var reordered = TrackDraft.Collect(rows);
+        Eq("reordered first title", "曲B", reordered[0].Title);
+        Eq("reordered first line", 1, reordered[0].Line);
+        Eq("reordered last URL", inputs[0].Url, reordered[1].Url);
+        Eq("reordered last line", 3, reordered[1].Line);
+        rows.Reverse();
         a.ChangeUrl("https://youtu.be/aaaaaaaaaaa");
         Eq("clear previous title", "", a.Title);
         Eq("ignore previous response", false, a.ApplyTitle(first, "古い動画"));
