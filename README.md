@@ -12,7 +12,7 @@ VRChat向け動画プレイヤー YamaPlayer のプレイリストに、**一度
 1. ALCOM の「リポジトリ」から次の URL を追加します。
 
    ```text
-   https://github.com/rieep3030/YamaPlayer-PlaylistGuard/releases/latest/download/index.json
+   https://raw.githubusercontent.com/rieep3030/YamaPlayer-PlaylistGuard/vpm/index.json
    ```
 
 2. YamaPlayer 1.5.22 を導入済みのプロジェクトでパッケージ管理を開きます。
