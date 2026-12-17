@@ -7,12 +7,23 @@ VRChat向け動画プレイヤー YamaPlayer のプレイリストに、**一度
 
 > 2.0系（2.0.0-beta.x）はプレイリストの内部構造とJSON形式が異なるため、対象外です。
 
-## 導入
+## ALCOM で導入
+
+1. ALCOM の「リポジトリ」から次の URL を追加します。
+
+   ```text
+   https://github.com/rieep3030/YamaPlayer-PlaylistGuard/releases/latest/download/index.json
+   ```
+
+2. YamaPlayer 1.5.22 を導入済みのプロジェクトでパッケージ管理を開きます。
+3. `YamaPlaylistGuard` を検索して追加し、変更を適用します。
+
+## Git URL で導入
 
 Unityの Package Manager →「+」→「Add package from git URL...」に、このリポジトリのURLを入力します。
 
 ```
-https://github.com/rieep3030/YamaPlayer-PlaylistAddon.git
+https://github.com/rieep3030/YamaPlayer-PlaylistGuard.git
 ```
 
 または、cloneしたフォルダをUnityプロジェクトの `Packages/` の下に置きます。
