@@ -1,0 +1,82 @@
+# YamaPlaylistGuard
+
+VRChat向け動画プレイヤー YamaPlayer のプレイリストに、**一度入れた曲を重複して追加しない**ためのUnityエディタ拡張です。
+
+- 対象：YamaPlayer **1.5.22**（`net.kwxxw.yama-stream`）、Unity 2022.3
+- YamaPlayer本体のファイルは変更しません。シーン上のプレイリスト（`PlayList` コンポーネント）に曲を追加します。
+
+> 2.0系（2.0.0-beta.x）はプレイリストの内部構造とJSON形式が異なるため、対象外です。
+
+## 導入
+
+Unityの Package Manager →「+」→「Add package from git URL...」に、このリポジトリのURLを入力します。
+
+```
+https://github.com/<owner>/<repo>.git
+```
+
+または、cloneしたフォルダをUnityプロジェクトの `Packages/` の下に置きます。
+
+## 使い方
+
+メニュー **Tools > YamaPlaylistGuard** でウィンドウを開きます。
+
+1. **追加先**で、YamaPlayer・プレイリスト・プレイヤー種別（既定は AVProVideoPlayer）を選びます。シーンにYamaPlayerが1つだけなら自動で選ばれます。
+2. **1件ずつ追加**：URLを入力します。YouTubeのURLならタイトルが自動で入ります（手入力も可）。重複している場合は、その場で警告が出ます。
+3. **一括追加**：1行に `URL` または `URL[Tab]タイトル` を書いて「一括追加」を押します。タイトルが空のYouTube動画は、タイトルを自動で取得します。
+4. 重複した曲は追加せずに飛ばし、「前回の結果」に理由と一緒に一覧で表示します。
+
+使い始める前からプレイリストに入っている曲は、「既存の曲を履歴に取り込む」で履歴に入れられます。
+
+## 重複の判定
+
+次のどれかに当てはまる曲は追加しません。
+
+| 判定 | 内容 |
+|---|---|
+| 履歴にある | このツールで追加した曲、または取り込んだ曲。プレイリストから消した後も追加しません |
+| プレイリストに入っている | 選んだYamaPlayerの**すべての**プレイリスト（非アクティブを含む）を確認します |
+| 今回の入力内で重複 | 一括入力の中で同じ曲が2回以上出てきたとき、2回目以降を飛ばします |
+
+**同じ曲の判定方法**
+
+- YouTubeは**動画ID**で比較します。`youtu.be/ID`、`watch?v=ID&t=10s`、`shorts/ID`、`embed/ID`、`live/ID`、`music.youtube.com` などは同じ曲として扱います。
+- YouTube以外のURLは、前後の空白を除いた**完全一致**で比較します。
+
+## 履歴ファイル
+
+`ProjectSettings/YamaPlaylistGuardHistory.json`（UTF-8、BOMなし）
+
+- ウィンドウの「再読み込み」で読み直せます。
+- 曲を再び追加できるようにするには、このファイルから該当する要素を手作業で消してから「再読み込み」を押します。
+- ファイルが壊れていて読めない場合は、上書きせずに追加を止めます。
+
+## 注意
+
+- **YamaPlayer本体の「Playlist Editor」を未保存のまま開いていると**、そちらで保存したときに、このツールで追加した曲が上書きされます。本体のPlaylist Editorは、保存時にプレイリストをすべて作り直すためです（YamaPlayer 1.5.22 `Editor/Playlist/PlaylistEditor.cs:319`）。
+- 追加はUndo（Ctrl+Z）で取り消せますが、**履歴の記録は残ります**。シーンを保存せずに閉じた場合も、履歴は残ります。
+- タイトルの取得には、YouTubeのoEmbed（`https://www.youtube.com/oembed`）を使います。送信するのは動画URLだけです。非公開・削除済み・埋め込み不可の動画は取得に失敗します。その場合は、タイトルを空欄にしたまま追加します。
+
+## 構成
+
+```
+Editor/
+  Core/                       Unityに依存しない判定ロジック
+    UrlKey.cs                   URL → 重複判定キー
+    BulkInputParser.cs          一括入力の解析
+    AddPlanner.cs               追加する／飛ばすの判定
+    History.cs                  履歴データ
+  HistoryFile.cs              履歴ファイルの読み書き
+  PlaylistAccess.cs           YamaPlayer 1.5.22 のプレイリスト読み書き
+  YouTubeTitleFetcher.cs      タイトル取得（oEmbed）
+  YamaPlaylistGuardWindow.cs  エディタウィンドウ
+Tests~/CoreTests/             Editor/Core のテスト（Unityは読み込みません）
+```
+
+## テスト（Unityなし）
+
+```bash
+dotnet run --project "Tests~/CoreTests"
+```
+
+.NET SDK 8 が必要です。対象は `Editor/Core` の判定ロジックだけです。Unity上での動作は、Unityで確認してください。

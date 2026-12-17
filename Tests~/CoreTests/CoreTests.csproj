@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Unity に依存しない Editor/Core を、Unity なしで検証するためのテスト。
+       Unity は末尾が ~ のフォルダを読み込まないため、パッケージには影響しない。
+       LangVersion は Unity 2022.3 の C# 9 に合わせる。 -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Editor/Core/*.cs" />
+  </ItemGroup>
+</Project>
