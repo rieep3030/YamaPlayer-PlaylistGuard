@@ -83,11 +83,3 @@ Editor/
   YamaPlaylistGuardWindow.cs  エディタウィンドウ
 Tests~/CoreTests/             Editor/Core のテスト（Unityは読み込みません）
 ```
-
-## テスト（Unityなし）
-
-```bash
-dotnet run --project "Tests~/CoreTests"
-```
-
-.NET SDK 8 が必要です。対象は `Editor/Core` の判定ロジックだけです。Unity上での動作は、Unityで確認してください。
