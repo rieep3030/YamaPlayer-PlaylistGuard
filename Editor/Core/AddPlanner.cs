@@ -27,6 +27,8 @@ namespace YamaPlaylistGuard.Core
         SkipInPlaylist,
         /// <summary>今回の入力の中で重複している。</summary>
         SkipDuplicateInInput,
+        /// <summary>URL のない曲（LocalFile など）で、同じ Clip が移動先に入っている。曲の移動でのみ使う。</summary>
+        SkipClipInPlaylist,
     }
 
     public class PlanItem

@@ -157,10 +157,15 @@ namespace YamaPlaylistGuard
             return saved;
         }
 
+        // Project のアセット（Prefab ファイル）を選んでいるときの説明。
+        const string PersistentPlayerMessage = "Project にあるアセット（Prefab ファイル）の YamaPlayer は編集できません。シーン上の YamaPlayer を選んでください。";
+
         string AddBlockReason()
         {
             if (EditorApplication.isPlaying)
                 return "Play Mode 中は追加と取り込みはできません。Play Mode を終了してください（終了すると追加した曲は消え、履歴だけが残るため）。";
+            if (_player != null && EditorUtility.IsPersistent(_player))
+                return PersistentPlayerMessage;
             if (_targetIsTemporary)
                 return "未保存のシーン、または保存前のプレイリストです。シーンを保存してから追加してください（保存前の記録は保存後に照合されないため）。";
             return null;
@@ -496,12 +501,15 @@ namespace YamaPlaylistGuard
             }
         }
 
+        // 「前回の結果」をこの文字で始めると警告として表示する。
+        const string WarningPrefix = "警告：";
+
         void DrawResult()
         {
             if (_busy) EditorGUILayout.HelpBox("処理中…", MessageType.None);
             if (_resultSummary == null) return;
             EditorGUILayout.LabelField("前回の結果", EditorStyles.boldLabel);
-            EditorGUILayout.HelpBox(_resultSummary, MessageType.Info);
+            EditorGUILayout.HelpBox(_resultSummary, _resultSummary.StartsWith(WarningPrefix) ? MessageType.Warning : MessageType.Info);
             _resultScroll = EditorGUILayout.BeginScrollView(_resultScroll, GUILayout.Height(160));
             foreach (string line in _resultLines) EditorGUILayout.SelectableLabel(line, GUILayout.Height(EditorGUIUtility.singleLineHeight));
             EditorGUILayout.EndScrollView();
@@ -619,10 +627,13 @@ namespace YamaPlaylistGuard
                 InitializeBulkList();
 
                 string name = fetched.PlaylistTitle.Length > 0 ? fetched.PlaylistTitle : playlistId;
-                _resultSummary = "「" + name + "」から " + selection.Tracks.Count + " 件を一括追加の行に読み込みました。" +
+                _resultSummary = (fetched.Warning != null ? WarningPrefix + fetched.Warning.Split('\n')[0] : "") +
+                                 "「" + name + "」から " + selection.Tracks.Count + " 件を一括追加の行に読み込みました。" +
                                  (selection.Excluded.Count > 0 ? selection.Excluded.Count + " 件（非公開・削除済みなど、再生時間が取れない動画）は除外しました。" : "") +
                                  "内容を確認して「一括追加」を押してください。";
                 _resultLines = selection.Excluded.Select(e => "[除外] " + e).ToList();
+                if (fetched.Warning != null)
+                    _resultLines.InsertRange(0, fetched.Warning.Split('\n').Skip(1).Where(l => l.Length > 0).Select(l => "[yt-dlp] " + l));
             }
             catch (Exception ex)
             {
@@ -822,6 +833,7 @@ namespace YamaPlaylistGuard
                 case PlanStatus.SkipInHistory: return "履歴にあります（" + p.Detail + "）";
                 case PlanStatus.SkipInPlaylist: return "プレイリスト「" + p.Detail + "」に入っています";
                 case PlanStatus.SkipDuplicateInInput: return "今回の入力内で重複しています" + (string.IsNullOrEmpty(p.Detail) ? "" : "（行" + p.Detail + "）");
+                case PlanStatus.SkipClipInPlaylist: return "同じ Clip がプレイリスト「" + p.Detail + "」に入っています";
                 default: return "";
             }
         }

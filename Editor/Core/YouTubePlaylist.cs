@@ -116,6 +116,19 @@ namespace YamaPlaylistGuard.Core
             return result;
         }
 
+        /// <summary>
+        /// 動画を 1 件以上取得できたが、一部しか取得できていない可能性があるときの説明を返す。問題がなければ null。
+        /// exitCode は yt-dlp の終了コード、unparsedLines は標準出力のうち読み取れなかった行数。
+        /// </summary>
+        public static string DescribeIncomplete(int exitCode, int unparsedLines)
+        {
+            if (exitCode == 0 && unparsedLines <= 0) return null;
+            var reasons = new List<string>();
+            if (exitCode != 0) reasons.Add("yt-dlp の終了コードが " + exitCode + " でした");
+            if (unparsedLines > 0) reasons.Add("読み取れなかった出力が " + unparsedLines + " 行ありました");
+            return "プレイリストの一部しか取得できていない可能性があります（" + string.Join("、", reasons) + "）。";
+        }
+
         static string GetQueryValue(string query, string name)
         {
             if (string.IsNullOrEmpty(query)) return null;

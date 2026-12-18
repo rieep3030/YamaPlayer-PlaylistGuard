@@ -7,6 +7,8 @@ namespace YamaPlaylistGuard.Core
     {
         public string Url;
         public string Title;
+        /// <summary>Clip（ローカルの動画アセットなど）を識別する文字列。Clip がなければ null か空文字。</summary>
+        public string ClipKey;
     }
 
     /// <summary>移動の判定結果。</summary>
@@ -22,6 +24,8 @@ namespace YamaPlaylistGuard.Core
     /// 選んだ曲を別のプレイリストへ移すかどうかを決める。
     /// 判定は追加と同じ（AddPlanner）で、移動先の履歴と移動先に入っている曲を使う。
     /// 移動できない曲は移動元に残す。
+    /// URL がなく Clip を持つ曲（LocalFile など）は Clip で判定する：移動先に同じ Clip があれば残し、なければ移動する。
+    /// Clip の曲は履歴を使わない（履歴は URL で照合するため）。
     /// </summary>
     public static class MovePlanner
     {
@@ -29,11 +33,15 @@ namespace YamaPlaylistGuard.Core
         /// <param name="selected">選んだ曲の位置。順不同・重複・範囲外を含んでもよい。</param>
         /// <param name="destinationHistory">移動先の履歴。</param>
         /// <param name="destinationTracks">移動先に入っている曲。キー → プレイリスト名。</param>
+        /// <param name="destinationClips">移動先に入っている曲の ClipKey。null なら空とみなす。</param>
+        /// <param name="destinationName">移動先のプレイリスト名（Clip が重複したときの補足に使う）。</param>
         public static MovePlan Plan(
             IList<SourceTrack> sourceTracks,
             IEnumerable<int> selected,
             HistoryIndex destinationHistory,
-            IDictionary<string, string> destinationTracks)
+            IDictionary<string, string> destinationTracks,
+            ICollection<string> destinationClips = null,
+            string destinationName = "")
         {
             var plan = new MovePlan();
             if (sourceTracks == null || selected == null) return plan;
@@ -53,6 +61,32 @@ namespace YamaPlaylistGuard.Core
             }
 
             plan.Items = AddPlanner.Plan(inputs, destinationHistory, destinationTracks);
+
+            // URL のない曲は Clip で判定し直す。
+            var acceptedClips = new Dictionary<string, int>();
+            foreach (PlanItem item in plan.Items)
+            {
+                if (item.Status != PlanStatus.SkipEmpty) continue;
+                string clip = (sourceTracks[item.Input.Line - 1] ?? new SourceTrack()).ClipKey;
+                if (string.IsNullOrEmpty(clip)) continue;
+                int earlierLine;
+                if (destinationClips != null && destinationClips.Contains(clip))
+                {
+                    item.Status = PlanStatus.SkipClipInPlaylist;
+                    item.Detail = destinationName ?? "";
+                }
+                else if (acceptedClips.TryGetValue(clip, out earlierLine))
+                {
+                    item.Status = PlanStatus.SkipDuplicateInInput;
+                    item.Detail = earlierLine.ToString();
+                }
+                else
+                {
+                    item.Status = PlanStatus.Add;
+                    acceptedClips.Add(clip, item.Input.Line);
+                }
+            }
+
             foreach (PlanItem item in plan.Items)
             {
                 if (item.Status == PlanStatus.Add) plan.MoveIndices.Add(item.Input.Line - 1);

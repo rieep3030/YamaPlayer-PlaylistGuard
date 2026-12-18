@@ -18,13 +18,16 @@ namespace YamaPlaylistGuard
         PlayList _trackTarget;
         SerializedObject _trackObject;
         ReorderableList _trackList;
-        int _moveDestination;
+        // 移動先は参照で持つ（番号で持つと、プレイリストの並べ替え後に別のリストを指すため）。
+        PlayList _moveDestination;
 
-        static string EditBlockReason()
+        string EditBlockReason()
         {
-            return EditorApplication.isPlaying
-                ? "Play Mode 中は編集できません。Play Mode を終了してください（終了すると変更が消えるため）。"
-                : null;
+            if (EditorApplication.isPlaying)
+                return "Play Mode 中は編集できません。Play Mode を終了してください（終了すると変更が消えるため）。";
+            if (_player != null && EditorUtility.IsPersistent(_player))
+                return PersistentPlayerMessage;
+            return null;
         }
 
         void DrawEditTab()
@@ -113,14 +116,17 @@ namespace YamaPlaylistGuard
                 }
                 else
                 {
-                    _moveDestination = Mathf.Clamp(_moveDestination, 0, others.Count - 1);
-                    string[] names = others.Select(p => p.PlayListName + " (" + (p.Tracks != null ? p.Tracks.Length : 0) + ")").ToArray();
-                    _moveDestination = EditorGUILayout.Popup("移動先", _moveDestination, names);
+                    // 見つからなくなった移動先（削除・移動元と同じになった等）は未選択に戻す。
+                    if (!others.Contains(_moveDestination)) _moveDestination = null;
+                    var names = new List<string> { "（移動先を選んでください）" };
+                    names.AddRange(others.Select(p => (others.IndexOf(p) + 1) + ". " + p.PlayListName + " (" + (p.Tracks != null ? p.Tracks.Length : 0) + ")"));
+                    int chosen = EditorGUILayout.Popup("移動先", others.IndexOf(_moveDestination) + 1, names.ToArray());
+                    _moveDestination = chosen > 0 ? others[chosen - 1] : null;
                 }
-                using (new EditorGUI.DisabledScope(selected.Count == 0 || others.Count == 0))
+                using (new EditorGUI.DisabledScope(selected.Count == 0 || _moveDestination == null))
                 {
                     if (GUILayout.Button("選択した曲を移動", GUILayout.ExpandWidth(false)))
-                        MoveSelectedTracks(target, others[_moveDestination], selected, playlists);
+                        MoveSelectedTracks(target, _moveDestination, selected, playlists);
                 }
             }
             using (new EditorGUI.DisabledScope(selected.Count == 0))
@@ -205,8 +211,10 @@ namespace YamaPlaylistGuard
             // 描画中の未適用の変更を反映してから、現在の並びで判定する。
             if (_trackObject != null) _trackObject.ApplyModifiedProperties();
             var sourceTracks = (source.Tracks ?? new PlaylistTrack[0])
-                .Select(t => new SourceTrack { Url = t != null ? t.Url : "", Title = t != null ? t.Title : "" }).ToList();
-            MovePlan plan = MovePlanner.Plan(sourceTracks, indices, destHistory, PlaylistAccess.ReadTrackKeys(dest));
+                .Select(t => new SourceTrack { Url = t != null ? t.Url : "", Title = t != null ? t.Title : "", ClipKey = t != null ? ClipKeyOf(t.Clip) : null }).ToList();
+            var destClips = new HashSet<string>((dest.Tracks ?? new PlaylistTrack[0])
+                .Where(t => t != null).Select(t => ClipKeyOf(t.Clip)).Where(k => k != null));
+            MovePlan plan = MovePlanner.Plan(sourceTracks, indices, destHistory, PlaylistAccess.ReadTrackKeys(dest), destClips, destName);
 
             string saveError = null;
             if (plan.MoveIndices.Count > 0)
@@ -214,9 +222,11 @@ namespace YamaPlaylistGuard
                 PlaylistAccess.MoveTracks(source, plan.MoveIndices, dest);
                 DateTime now = DateTime.UtcNow;
                 int firstNew = latest.entries.Count;
+                int recorded = 0;
+                // URL のない曲（Clip の曲）は Record が記録しない。
                 foreach (int i in plan.MoveIndices)
-                    destHistory.Record(sourceTracks[i].Url, sourceTracks[i].Title, destName, HistoryIndex.SourceMoved, now);
-                if (!SaveHistory(destHistory, firstNew, out saveError, false))
+                    if (destHistory.Record(sourceTracks[i].Url, sourceTracks[i].Title, destName, HistoryIndex.SourceMoved, now)) recorded++;
+                if (recorded > 0 && !SaveHistory(destHistory, firstNew, out saveError, false))
                 {
                     EditorUtility.DisplayDialog("YamaPlaylistGuard",
                         "曲は移動しましたが、移動先の履歴を保存できませんでした。記録は保持し、次の保存で再試行します。\n" + saveError, "OK");
@@ -229,10 +239,21 @@ namespace YamaPlaylistGuard
                              "。移動は Undo（Ctrl+Z）で取り消せますが、移動先の履歴の記録は残ります。シーンの保存を忘れないでください。";
             _resultLines = new List<string>();
             foreach (PlanItem p in plan.Items.Where(p => p.Status != PlanStatus.Add))
-                _resultLines.Add("[移動しない] " + LinePrefix(p.Input) + p.Input.Url + "：" + Describe(p));
+                _resultLines.Add("[移動しない] " + LinePrefix(p.Input) + UrlOrClip(p.Input.Url) + "：" + Describe(p));
             foreach (PlanItem p in plan.Items.Where(p => p.Status == PlanStatus.Add))
-                _resultLines.Add("[移動] " + LinePrefix(p.Input) + p.Input.Url + "　" + p.Input.Title);
+                _resultLines.Add("[移動] " + LinePrefix(p.Input) + UrlOrClip(p.Input.Url) + "　" + p.Input.Title);
             ResetTrackList();
+        }
+
+        static string UrlOrClip(string url)
+        {
+            return string.IsNullOrEmpty(url) ? "（URL なし・Clip）" : url;
+        }
+
+        // Clip を識別する文字列。Clip がなければ null。履歴の照合（URL）には使わない。
+        static string ClipKeyOf(UnityEngine.Object clip)
+        {
+            return clip != null ? GlobalObjectId.GetGlobalObjectIdSlow(clip).ToString() : null;
         }
 
         void RemoveSelectedTracks(PlayList target, List<int> indices)

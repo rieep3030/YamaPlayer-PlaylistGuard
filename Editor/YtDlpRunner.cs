@@ -56,6 +56,8 @@ namespace YamaPlaylistGuard
             public string PlaylistTitle = "";
             /// <summary>失敗・キャンセル時の説明。成功時は null。</summary>
             public string Error;
+            /// <summary>動画は取得できたが、一部しか取得できていない可能性があるときの説明。問題がなければ null。</summary>
+            public string Warning;
         }
 
         /// <summary>playlistUrl は YouTubePlaylist.TryNormalize で作った URL を渡すこと。</summary>
@@ -168,8 +170,9 @@ namespace YamaPlaylistGuard
         static async Task<Result> RunAsync(string playlistUrl)
         {
             // --ignore-config: 利用者の設定ファイルや一時フォルダに置かれた yt-dlp.conf の影響を受けないようにする。
+            // --no-plugin-dirs: 一時フォルダなどに置かれた yt-dlp-plugins のコードを読み込まないようにする。
             var info = new ProcessStartInfo(ExecutablePath,
-                "--ignore-config --flat-playlist -j --no-warnings --extractor-args \"youtube:lang=ja\" \"" + playlistUrl + "\"")
+                "--ignore-config --no-plugin-dirs --flat-playlist -j --no-warnings --extractor-args \"youtube:lang=ja\" \"" + playlistUrl + "\"")
             {
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
@@ -201,20 +204,27 @@ namespace YamaPlaylistGuard
                 string output = await stdout;
                 string errors = await stderr;
                 var result = new Result();
+                int unparsed = 0;
                 foreach (string raw in output.Split('\n'))
                 {
                     string line = raw.Trim();
-                    if (!line.StartsWith("{")) continue;
+                    if (line.Length == 0) continue;
+                    if (!line.StartsWith("{")) { unparsed++; continue; }
                     EntryJson json;
                     try { json = JsonUtility.FromJson<EntryJson>(line); }
-                    catch (Exception) { continue; }
-                    if (json == null) continue;
+                    catch (Exception) { unparsed++; continue; }
+                    if (json == null) { unparsed++; continue; }
                     if (result.PlaylistTitle.Length == 0 && !string.IsNullOrEmpty(json.playlist_title)) result.PlaylistTitle = json.playlist_title;
                     result.Entries.Add(new PlaylistEntry { Id = json.id, Title = json.title, Duration = json.duration });
                 }
                 if (result.Entries.Count == 0)
                 {
                     result.Error = "動画を取得できませんでした（終了コード " + process.ExitCode + "）。非公開のプレイリストは読み込めません。\n" + LastLines(errors, 5);
+                }
+                else
+                {
+                    string incomplete = YouTubePlaylist.DescribeIncomplete(process.ExitCode, unparsed);
+                    if (incomplete != null) result.Warning = incomplete + "\n" + LastLines(errors, 5);
                 }
                 return result;
             }
