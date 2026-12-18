@@ -32,7 +32,18 @@ namespace YamaPlaylistGuard
 
         public static PlayList CreatePlaylist(PlayListContainer container, string name)
         {
-            const string action = "YamaPlaylistGuard: プレイリスト作成";
+            return CreatePlaylist(container, name, null);
+        }
+
+        internal static void CopyContents(SerializedObject src, SerializedObject dst)
+        {
+            dst.CopyFromSerializedProperty(src.FindProperty("YouTubePlayListID"));
+            dst.CopyFromSerializedProperty(src.FindProperty("tracks"));
+        }
+
+        internal static PlayList CreatePlaylist(PlayListContainer container, string name, PlayList source, bool sync = false)
+        {
+            string action = source == null ? "YamaPlaylistGuard: プレイリスト作成" : "YamaPlaylistGuard: プレイリストをコピー";
             Undo.IncrementCurrentGroup();
             int group = Undo.GetCurrentGroup();
             Undo.SetCurrentGroupName(action);
@@ -40,16 +51,30 @@ namespace YamaPlaylistGuard
             {
                 var obj = new GameObject(name);
                 Undo.RegisterCreatedObjectUndo(obj, action);
+                if (obj.scene != container.gameObject.scene)
+                    Undo.MoveGameObjectToScene(obj, container.gameObject.scene, action);
                 Undo.SetTransformParent(obj.transform, container.transform, action);
                 GameObjectUtility.EnsureUniqueNameForSibling(obj);
                 var playlist = Undo.AddComponent<PlayList>(obj);
                 using (var so = new SerializedObject(playlist))
                 {
                     so.FindProperty("playListName").stringValue = name;
-                    so.FindProperty("YouTubePlayListID").stringValue = "";
-                    so.FindProperty("tracks").arraySize = 0;
+                    if (source == null)
+                    {
+                        so.FindProperty("YouTubePlayListID").stringValue = "";
+                        so.FindProperty("tracks").arraySize = 0;
+                    }
+                    else
+                    {
+                        // 曲配列は Clip 参照も含めて複製し、プレイヤー固有の参照は持ち込まない。
+                        using (var src = new SerializedObject(source))
+                            CopyContents(src, so);
+                        Undo.RecordObject(obj, action);
+                        obj.SetActive(source.gameObject.activeSelf);
+                    }
                     so.ApplyModifiedProperties();
                 }
+                if (sync) PlaylistSync.instance.Connect(source, playlist);
                 Undo.CollapseUndoOperations(group);
                 return playlist;
             }

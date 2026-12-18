@@ -126,11 +126,19 @@ namespace YamaPlaylistGuard
                 if (found.Length == 1) _player = found[0];
             }
             EditorApplication.update += OnEditorUpdate;
+            PlaylistSync.Changed += OnSyncChanged;
+        }
+
+        void OnSyncChanged(PlayList updated)
+        {
+            if (updated != null && updated == _trackTarget) _trackList?.ClearSelection();
+            Repaint();
         }
 
         void OnDisable()
         {
             EditorApplication.update -= OnEditorUpdate;
+            PlaylistSync.Changed -= OnSyncChanged;
             ReleaseEditPreviews();
             DisposeTrackList();
             foreach (var row in _rows) row.Reset("");

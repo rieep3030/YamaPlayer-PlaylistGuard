@@ -20,12 +20,26 @@ static class Program
         TrackDraftTests();
         PlannerTests();
         HistoryTests();
+        SyncTests();
         FixTests.Run((name, expected, actual) => Eq(name, expected, actual));
         MoveTests.Run((name, expected, actual) => Eq(name, expected, actual));
         YouTubePlaylistTests.Run((name, expected, actual) => Eq(name, expected, actual));
         FollowupTests.Run((name, expected, actual) => Eq(name, expected, actual));
         Console.WriteLine("passed " + _passed + ", failed " + _failed);
         return _failed == 0 ? 0 : 1;
+    }
+
+    static void SyncTests()
+    {
+        Eq("同期 初回一致", SyncAction.Equal, SyncPlanner.Decide(null, "A", "A"));
+        Eq("同期 初回不一致", SyncAction.Conflict, SyncPlanner.Decide(null, "A", "B"));
+        Eq("同期 左で追加", SyncAction.CopyLeft, SyncPlanner.Decide("A", "AB", "A"));
+        Eq("同期 反映後は再コピーしない", SyncAction.Equal, SyncPlanner.Decide("AB", "AB", "AB"));
+        Eq("同期 右で並べ替え", SyncAction.CopyRight, SyncPlanner.Decide("AB", "AB", "BA"));
+        Eq("同期 全削除", SyncAction.CopyRight, SyncPlanner.Decide("BA", "BA", ""));
+        Eq("同期 同時に同じ変更", SyncAction.Equal, SyncPlanner.Decide("A", "B", "B"));
+        Eq("同期 同時に異なる変更", SyncAction.Conflict, SyncPlanner.Decide("A", "AB", "AC"));
+        Eq("同期 片側の Undo", SyncAction.CopyLeft, SyncPlanner.Decide("AB", "A", "AB"));
     }
 
     static void UrlKeyTests()
