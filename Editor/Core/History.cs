@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace YamaPlaylistGuard.Core
 {
@@ -9,6 +10,30 @@ namespace YamaPlaylistGuard.Core
     {
         public int version = 1;
         public List<HistoryEntry> entries = new List<HistoryEntry>();
+
+        /// <summary>
+        /// 同じプレイリスト ID・同じキーの要素がまだなければ追加する。追加した件数を返す。
+        /// 保存に失敗した記録を、読み直した最新の履歴に戻すために使う。
+        /// </summary>
+        public int AddMissing(IEnumerable<HistoryEntry> pending)
+        {
+            if (entries == null) entries = new List<HistoryEntry>();
+            if (pending == null) return 0;
+            var existing = new HashSet<string>();
+            foreach (HistoryEntry e in entries)
+            {
+                if (e != null) existing.Add(e.playlistId + "\n" + HistoryIndex.KeyOf(e));
+            }
+            int added = 0;
+            foreach (HistoryEntry p in pending)
+            {
+                if (p == null || HistoryIndex.KeyOf(p) == null) continue;
+                if (!existing.Add(p.playlistId + "\n" + HistoryIndex.KeyOf(p))) continue;
+                entries.Add(p);
+                added++;
+            }
+            return added;
+        }
     }
 
     [Serializable]
@@ -32,6 +57,8 @@ namespace YamaPlaylistGuard.Core
     {
         public const string SourceAdded = "added";
         public const string SourceImported = "imported";
+        /// <summary>別のプレイリストから移動してきた曲。</summary>
+        public const string SourceMoved = "moved";
 
         readonly HistoryData _data;
         readonly Dictionary<string, HistoryEntry> _byKey = new Dictionary<string, HistoryEntry>();
@@ -47,9 +74,19 @@ namespace YamaPlaylistGuard.Core
             if (_data.entries == null) _data.entries = new List<HistoryEntry>();
             foreach (HistoryEntry e in _data.entries)
             {
+                // 判定規則が変わっても古い履歴が一致するよう、URL があればキーを作り直す（次の保存で書き戻される）。
+                if (e != null) e.key = KeyOf(e);
                 if (!Matches(e)) continue;
                 if (!_byKey.ContainsKey(e.key)) _byKey.Add(e.key, e);
             }
+        }
+
+        /// <summary>要素の重複判定キー。URL があれば現在の規則で作り、なければ保存済みのキーを使う。</summary>
+        public static string KeyOf(HistoryEntry entry)
+        {
+            if (entry == null) return null;
+            string fromUrl = UrlKey.From(entry.url);
+            return fromUrl ?? (string.IsNullOrEmpty(entry.key) ? null : entry.key);
         }
 
         bool Matches(HistoryEntry entry)
@@ -95,11 +132,11 @@ namespace YamaPlaylistGuard.Core
             HistoryEntry e = new HistoryEntry
             {
                 key = key,
-                url = url.Trim(),
+                url = UrlKey.Clean(url),
                 title = title ?? "",
                 playlist = playlist ?? "",
                 playlistId = _playlistId,
-                recordedAt = utcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"),
+                recordedAt = utcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
                 source = source,
             };
             _data.entries.Add(e);

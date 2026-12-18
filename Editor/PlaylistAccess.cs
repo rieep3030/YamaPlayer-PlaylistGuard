@@ -87,11 +87,84 @@ namespace YamaPlaylistGuard
                 SerializedProperty element = array.GetArrayElementAtIndex(start + i);
                 element.FindPropertyRelative("Mode").intValue = (int)mode;
                 element.FindPropertyRelative("Title").stringValue = tracks[i].Title ?? "";
-                element.FindPropertyRelative("Url").stringValue = tracks[i].Url.Trim();
+                element.FindPropertyRelative("Url").stringValue = UrlKey.Clean(tracks[i].Url);
                 element.FindPropertyRelative("Clip").objectReferenceValue = null;
             }
             Undo.SetCurrentGroupName("YamaPlaylistGuard: 曲を追加");
             so.ApplyModifiedProperties();
+        }
+
+        /// <summary>
+        /// プレイリストを newOrder の順に並べ替える。PlayList を持たない子（先頭のテンプレートなど）の位置は変えない。
+        /// 子の順番を変えるだけなので、プレイリストのオブジェクト ID（履歴の照合先）は変わらない。Undo で取り消せる。
+        /// </summary>
+        public static void ReorderPlaylists(PlayListContainer container, IList<PlayList> newOrder)
+        {
+            if (container == null || newOrder == null) return;
+            Transform parent = container.transform;
+            var children = new List<Transform>();
+            for (int i = 0; i < parent.childCount; i++) children.Add(parent.GetChild(i));
+            var reordered = new List<Transform>();
+            foreach (PlayList p in newOrder)
+            {
+                if (p == null || p.transform.parent != parent) return; // 状態が変わっていたら何もしない
+                reordered.Add(p.transform);
+            }
+            List<Transform> arranged = ChildOrder.Arrange(children, reordered);
+            Undo.RegisterChildrenOrderUndo(parent, "YamaPlaylistGuard: プレイリストの並べ替え");
+            for (int i = 0; i < arranged.Count; i++) arranged[i].SetSiblingIndex(i);
+        }
+
+        /// <summary>
+        /// source の曲（indices の位置）を dest の末尾へ移し、source から消す。
+        /// プレイヤー種別・タイトル・URL・Clip はそのまま写す。1 回の Undo でまとめて取り消せる。
+        /// </summary>
+        public static void MoveTracks(PlayList source, IList<int> indices, PlayList dest)
+        {
+            if (source == null || dest == null || source == dest || indices == null || indices.Count == 0) return;
+            const string action = "YamaPlaylistGuard: 曲を移動";
+            Undo.IncrementCurrentGroup();
+            int group = Undo.GetCurrentGroup();
+            Undo.SetCurrentGroupName(action);
+            using (var src = new SerializedObject(source))
+            using (var dst = new SerializedObject(dest))
+            {
+                SerializedProperty from = src.FindProperty("tracks");
+                SerializedProperty to = dst.FindProperty("tracks");
+                var sorted = new List<int>(new SortedSet<int>(indices)); // 昇順・重複なし
+                int start = to.arraySize;
+                to.arraySize = start + sorted.Count;
+                for (int k = 0; k < sorted.Count; k++)
+                {
+                    SerializedProperty a = from.GetArrayElementAtIndex(sorted[k]);
+                    SerializedProperty b = to.GetArrayElementAtIndex(start + k);
+                    b.FindPropertyRelative("Mode").intValue = a.FindPropertyRelative("Mode").intValue;
+                    b.FindPropertyRelative("Title").stringValue = a.FindPropertyRelative("Title").stringValue;
+                    b.FindPropertyRelative("Url").stringValue = a.FindPropertyRelative("Url").stringValue;
+                    b.FindPropertyRelative("Clip").objectReferenceValue = a.FindPropertyRelative("Clip").objectReferenceValue;
+                }
+                for (int k = sorted.Count - 1; k >= 0; k--) from.DeleteArrayElementAtIndex(sorted[k]);
+                dst.ApplyModifiedProperties();
+                src.ApplyModifiedProperties();
+            }
+            Undo.CollapseUndoOperations(group);
+        }
+
+        /// <summary>target の曲（indices の位置）を削除する。Undo で取り消せる。履歴には触れない。</summary>
+        public static void RemoveTracks(PlayList target, IList<int> indices)
+        {
+            if (target == null || indices == null || indices.Count == 0) return;
+            using (var so = new SerializedObject(target))
+            {
+                SerializedProperty array = so.FindProperty("tracks");
+                var sorted = new List<int>(new SortedSet<int>(indices)); // 昇順・重複なし
+                for (int k = sorted.Count - 1; k >= 0; k--)
+                {
+                    if (sorted[k] >= 0 && sorted[k] < array.arraySize) array.DeleteArrayElementAtIndex(sorted[k]);
+                }
+                Undo.SetCurrentGroupName("YamaPlaylistGuard: 曲を削除");
+                so.ApplyModifiedProperties();
+            }
         }
     }
 }

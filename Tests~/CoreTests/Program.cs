@@ -20,6 +20,10 @@ static class Program
         TrackDraftTests();
         PlannerTests();
         HistoryTests();
+        FixTests.Run((name, expected, actual) => Eq(name, expected, actual));
+        MoveTests.Run((name, expected, actual) => Eq(name, expected, actual));
+        YouTubePlaylistTests.Run((name, expected, actual) => Eq(name, expected, actual));
+        FollowupTests.Run((name, expected, actual) => Eq(name, expected, actual));
         Console.WriteLine("passed " + _passed + ", failed " + _failed);
         return _failed == 0 ? 0 : 1;
     }

@@ -10,9 +10,12 @@ namespace YamaPlaylistGuard.Core
         public int Revision { get; private set; }
         public bool Edited { get; private set; }
 
+        /// <summary>空白・ゼロ幅文字以外の入力があれば true。</summary>
+        public bool HasUrl => UrlKey.Clean(Url).Length != 0;
+
         public bool NeedsNextRow(int previousRevision)
         {
-            return Revision != previousRevision && !string.IsNullOrWhiteSpace(Url);
+            return Revision != previousRevision && HasUrl;
         }
 
         public void ChangeUrl(string url)
@@ -38,7 +41,7 @@ namespace YamaPlaylistGuard.Core
 
         public InputTrack Snapshot(int line)
         {
-            return new InputTrack { Url = Url.Trim(), Title = Title.Trim(), Line = line };
+            return new InputTrack { Url = UrlKey.ToStoredUrl(Url), Title = Title.Trim(), Line = line, TitleEdited = Edited };
         }
 
         public static List<InputTrack> Collect(IEnumerable<TrackDraft> rows)
@@ -48,7 +51,7 @@ namespace YamaPlaylistGuard.Core
             foreach (var row in rows)
             {
                 line++;
-                if (!string.IsNullOrWhiteSpace(row.Url)) inputs.Add(row.Snapshot(line));
+                if (row.HasUrl) inputs.Add(row.Snapshot(line));
             }
             return inputs;
         }
