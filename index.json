@@ -94,6 +94,16 @@
           "hideInEditor": false,
           "url": "https://raw.githubusercontent.com/rieep3030/YamaPlayer-PlaylistGuard/vpm/YamaPlaylistGuard-0.7.0.zip",
           "zipSHA256": "27d084b39c134644d0fcad30f417523a6f0cd0f8e9751a2ec67a8858ed45a711"
+        },
+        "0.7.1": {
+          "name": "io.github.rieep3030.yamaplayer-playlistaddon",
+          "displayName": "YamaPlaylistGuard",
+          "version": "0.7.1",
+          "unity": "2022.3",
+          "description": "YamaPlayer 1.5.22 のプレイリストごとに重複を防ぎ、別の YamaPlayer へのコピーと双方向同期ができるエディタ拡張。",
+          "hideInEditor": false,
+          "url": "https://raw.githubusercontent.com/rieep3030/YamaPlayer-PlaylistGuard/vpm/YamaPlaylistGuard-0.7.1.zip",
+          "zipSHA256": "10c528ef9343fa41216f26a2c108acb41f9eb23f5211d91c245c16fce4f9e7ad"
         }
       }
     }
