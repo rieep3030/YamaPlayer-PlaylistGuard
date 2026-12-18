@@ -53,6 +53,8 @@ namespace YamaPlaylistGuard
             public readonly TrackDraft Draft = new TrackDraft();
             public string PendingId;
             public double FetchAt;
+            // サムネイルの取得待ち（同時取得数の制限で順番を待つ）。
+            public string ThumbnailId;
             public Texture2D Thumbnail;
             public string Status = "";
             public string ImageStatus = "";
@@ -64,13 +66,28 @@ namespace YamaPlaylistGuard
                 Thumbnail = null;
                 Status = ImageStatus = "";
                 PendingId = UrlKey.TryGetYouTubeVideoId(url);
+                ThumbnailId = null;
                 FetchAt = EditorApplication.timeSinceStartup + TitleFetchDelaySeconds;
+            }
+
+            // URL とタイトルを一度に入れる（YouTube プレイリストから読み込んだ行。タイトルは取り直さない）。
+            public void Load(string url, string title)
+            {
+                Reset(url);
+                Draft.ApplyTitle(Draft.Revision, title);
             }
         }
 
         readonly Row _single = new Row();
         readonly List<Row> _rows = new List<Row> { new Row() };
         ReorderableList _bulkList;
+        string _youTubePlaylistInput = "";
+
+        // サムネイルは 1 秒ごとに、取得中が上限未満なら空いた分だけまとめて取得を始める。
+        const int MaxThumbnailRequests = 10;
+        const double ThumbnailBatchIntervalSeconds = 1.0;
+        int _thumbnailRequests;
+        double _nextThumbnailBatchAt;
 
         // 結果
         bool _busy;
@@ -452,6 +469,14 @@ namespace YamaPlaylistGuard
 
         void DrawBulk()
         {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                _youTubePlaylistInput = EditorGUILayout.TextField("YouTube プレイリスト", _youTubePlaylistInput);
+                using (new EditorGUI.DisabledScope(_busy || UrlKey.Clean(_youTubePlaylistInput).Length == 0))
+                {
+                    if (GUILayout.Button("行に読み込む", GUILayout.ExpandWidth(false))) LoadYouTubePlaylist();
+                }
+            }
             var last = _rows[_rows.Count - 1];
             int revision = last.Draft.Revision;
             _bulkList.DoLayoutList();
@@ -503,6 +528,17 @@ namespace YamaPlaylistGuard
         {
             StartPreview(_single);
             foreach (var row in _rows) StartPreview(row);
+
+            double now = EditorApplication.timeSinceStartup;
+            if (now < _nextThumbnailBatchAt) return;
+            _nextThumbnailBatchAt = now + ThumbnailBatchIntervalSeconds;
+            int slots = MaxThumbnailRequests - _thumbnailRequests;
+            if (slots > 0 && StartThumbnail(_single)) slots--;
+            foreach (var row in _rows)
+            {
+                if (slots <= 0) break;
+                if (StartThumbnail(row)) slots--;
+            }
         }
 
         void StartPreview(Row row)
@@ -510,8 +546,21 @@ namespace YamaPlaylistGuard
             if (row.PendingId == null || EditorApplication.timeSinceStartup < row.FetchAt) return;
             string videoId = row.PendingId;
             row.PendingId = null;
+            row.ThumbnailId = videoId;
+            row.ImageStatus = "取得待ち…";
+            // 手入力の行だけタイトルを取得する（読み込んだ行や手作業で編集した行は取り直さない）。
+            if (!row.Draft.Edited && row.Draft.Title.Length == 0) FetchTitle(row, videoId, row.Draft.Revision);
+            Repaint();
+        }
+
+        bool StartThumbnail(Row row)
+        {
+            if (row.ThumbnailId == null) return false;
+            string videoId = row.ThumbnailId;
+            row.ThumbnailId = null;
             int revision = row.Draft.Revision;
             row.ImageStatus = "取得中…";
+            _thumbnailRequests++;
             var request = UnityWebRequestTexture.GetTexture(
                 "https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg", true);
             request.timeout = 10;
@@ -519,6 +568,7 @@ namespace YamaPlaylistGuard
             {
                 using (request)
                 {
+                    _thumbnailRequests = Math.Max(0, _thumbnailRequests - 1);
                     if (this == null || revision != row.Draft.Revision) return;
                     if (request.result == UnityWebRequest.Result.Success)
                         row.Thumbnail = DownloadHandlerTexture.GetContent(request);
@@ -526,8 +576,66 @@ namespace YamaPlaylistGuard
                     Repaint();
                 }
             };
-            if (!row.Draft.Edited) FetchTitle(row, videoId, revision);
             Repaint();
+            return true;
+        }
+
+        // ------------------------------------------------------ YouTube プレイリストの読み込み
+
+        async void LoadYouTubePlaylist()
+        {
+            if (!YouTubePlaylist.TryNormalize(_youTubePlaylistInput, out string playlistUrl, out string playlistId))
+            {
+                _resultSummary = "YouTube のプレイリスト URL（list= を含むもの）か、プレイリスト ID を入力してください。";
+                _resultLines = new List<string>();
+                return;
+            }
+            GUI.FocusControl(null);
+            _busy = true;
+            try
+            {
+                YtDlpRunner.Result fetched = await YtDlpRunner.FetchPlaylistAsync(playlistUrl);
+                if (fetched.Error != null)
+                {
+                    _resultSummary = "YouTube のプレイリストを読み込めませんでした。";
+                    _resultLines = fetched.Error.Split('\n').ToList();
+                    return;
+                }
+                PlaylistSelection selection = YouTubePlaylist.Select(fetched.Entries);
+
+                // 末尾の空行を除いてから足し、最後に空行を 1 つ残す。
+                while (_rows.Count > 0 && !_rows[_rows.Count - 1].Draft.HasUrl)
+                {
+                    _rows[_rows.Count - 1].Reset("");
+                    _rows.RemoveAt(_rows.Count - 1);
+                }
+                foreach (ImportedTrack t in selection.Tracks)
+                {
+                    var row = new Row();
+                    row.Load(t.Url, t.Title);
+                    _rows.Add(row);
+                }
+                _rows.Add(new Row());
+                InitializeBulkList();
+
+                string name = fetched.PlaylistTitle.Length > 0 ? fetched.PlaylistTitle : playlistId;
+                _resultSummary = "「" + name + "」から " + selection.Tracks.Count + " 件を一括追加の行に読み込みました。" +
+                                 (selection.Excluded.Count > 0 ? selection.Excluded.Count + " 件（非公開・削除済みなど、再生時間が取れない動画）は除外しました。" : "") +
+                                 "内容を確認して「一括追加」を押してください。";
+                _resultLines = selection.Excluded.Select(e => "[除外] " + e).ToList();
+            }
+            catch (Exception ex)
+            {
+                Debug.LogException(ex);
+                _resultSummary = "エラーが発生しました：" + ex.Message;
+                _resultLines = new List<string>();
+            }
+            finally
+            {
+                EditorUtility.ClearProgressBar();
+                _busy = false;
+                Repaint();
+            }
         }
 
         async void FetchTitle(Row row, string videoId, int revision)
