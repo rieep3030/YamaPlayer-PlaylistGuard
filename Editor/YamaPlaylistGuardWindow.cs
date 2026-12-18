@@ -23,9 +23,12 @@ namespace YamaPlaylistGuard
         };
         static readonly string[] ModeLabels = ModeValues.Select(v => v.ToString()).ToArray();
 
-        // 対象
-        YamaPlayer _player;
-        int _playlistIndex;
+        // 対象（再コンパイルや Play Mode の出入りでも選択を保つためシリアライズする）
+        [SerializeField] YamaPlayer _player;
+        // 番号ではなくオブジェクトで選択を保持する。並べ替えや削除で別のリストへ移らないようにするため。
+        [SerializeField] PlayList _selected;
+        // 一度でも選択したか。選んだリストが見つからなくなったとき、先頭へ黙って移さず「未選択」にするため。
+        [SerializeField] bool _selectionMade;
         int _modeIndex; // ModeValues[0] = AVProVideoPlayer（YamaPlayer 1.5.22 のエディタの既定値と同じ）
 
         // 履歴
@@ -35,6 +38,9 @@ namespace YamaPlaylistGuard
         string _targetId;
         string _legacyName;
         string _historyError;
+        bool _targetIsTemporary;
+        // 保存に失敗した記録。次の保存・再読み込みのときに最新の履歴へ統合して再試行する。
+        [SerializeField] List<HistoryEntry> _unsaved = new List<HistoryEntry>();
         bool _creating;
         string _newName = "";
 
@@ -98,7 +104,44 @@ namespace YamaPlaylistGuard
         void ReloadHistory()
         {
             _data = HistoryFile.Load(out _historyError);
+            if (_data != null) _data.AddMissing(_unsaved);
             _history = null;
+        }
+
+        // 保存の直前に最新のファイルを読み直し、未保存の記録を統合する（外部での変更を上書きしないため）。
+        HistoryIndex LoadLatestHistory(out string error)
+        {
+            HistoryData latest = HistoryFile.Load(out error);
+            if (latest == null) return null;
+            latest.AddMissing(_unsaved);
+            return new HistoryIndex(latest, _targetId, _legacyName);
+        }
+
+        // firstNew 以降の要素が今回の記録。保存に失敗したら未保存として保持し、次の保存で再試行する。
+        bool SaveHistory(HistoryIndex index, int firstNew, out string error)
+        {
+            List<HistoryEntry> entries = index.Data.entries;
+            List<HistoryEntry> added = entries.GetRange(firstNew, entries.Count - firstNew);
+            bool saved = HistoryFile.Save(index, out error);
+            if (saved) _unsaved.Clear();
+            else
+            {
+                foreach (HistoryEntry e in added)
+                    if (!_unsaved.Contains(e)) _unsaved.Add(e);
+            }
+            _data = index.Data;
+            _history = index;
+            _historyError = null;
+            return saved;
+        }
+
+        string AddBlockReason()
+        {
+            if (EditorApplication.isPlaying)
+                return "Play Mode 中は追加と取り込みはできません。Play Mode を終了してください（終了すると追加した曲は消え、履歴だけが残るため）。";
+            if (_targetIsTemporary)
+                return "未保存のシーン、または保存前のプレイリストです。シーンを保存してから追加してください（保存前の記録は保存後に照合されないため）。";
+            return null;
         }
 
         static string SessionId(PlayList target)
@@ -113,7 +156,8 @@ namespace YamaPlaylistGuard
 
         void SelectHistory(List<PlayList> playlists)
         {
-            _target = _creating || playlists.Count == 0 ? null : playlists[_playlistIndex];
+            _target = _creating || !playlists.Contains(_selected) ? null : _selected;
+            _targetIsTemporary = false;
             if (_data == null || _target == null)
             {
                 _history = null;
@@ -121,8 +165,8 @@ namespace YamaPlaylistGuard
             }
 
             var id = GlobalObjectId.GetGlobalObjectIdSlow(_target);
-            string targetId = id.targetObjectId == 0 || string.IsNullOrEmpty(_target.gameObject.scene.path)
-                ? SessionId(_target) : id.ToString();
+            _targetIsTemporary = id.targetObjectId == 0 || string.IsNullOrEmpty(_target.gameObject.scene.path);
+            string targetId = _targetIsTemporary ? SessionId(_target) : id.ToString();
             string name = _target.PlayListName;
             string legacyName = playlists.Count(p => p.PlayListName == name) == 1 ? name : null;
             if (_history != null && targetId == _targetId && legacyName == _legacyName) return;
@@ -158,7 +202,8 @@ namespace YamaPlaylistGuard
             if (player != _player)
             {
                 _player = player;
-                _playlistIndex = 0;
+                _selected = null;
+                _selectionMade = false;
                 _creating = false;
                 _newName = "";
             }
@@ -177,15 +222,25 @@ namespace YamaPlaylistGuard
                     (i + 1) + ". " + p.PlayListName + " (" + (p.Tracks != null ? p.Tracks.Length : 0) + ")" +
                     (p.gameObject.activeSelf ? "" : " [非アクティブ]")).ToList();
                 if (names.Count == 0) names.Add("プレイリストなし");
-                _playlistIndex = Mathf.Clamp(_playlistIndex, 0, names.Count - 1);
+                if (!_selectionMade && playlists.Count > 0)
+                {
+                    _selected = playlists[0];
+                    _selectionMade = true;
+                }
+                int current = playlists.IndexOf(_selected); // 見つからなければ -1（未選択として表示）
                 int createIndex = names.Count;
                 if (canCreate) names.Add("＋ 新規作成…");
-                int choice = EditorGUILayout.Popup("プレイリスト", _creating ? createIndex : _playlistIndex, names.ToArray());
+                int choice = EditorGUILayout.Popup("プレイリスト", _creating ? createIndex : current, names.ToArray());
                 _creating = canCreate && choice == createIndex;
                 if (_creating)
                     DrawCreatePlaylist(container, playlists);
-                else
-                    _playlistIndex = choice;
+                else if (choice != current && choice >= 0 && choice < playlists.Count)
+                {
+                    _selected = playlists[choice];
+                    _selectionMade = true;
+                }
+                if (!_creating && _selectionMade && !playlists.Contains(_selected))
+                    EditorGUILayout.HelpBox("選択していたプレイリストが見つかりません。プレイリストを選び直してください。", MessageType.Warning);
             }
             SelectHistory(playlists);
             _modeIndex = EditorGUILayout.Popup("プレイヤー種別", _modeIndex, ModeLabels);
@@ -208,7 +263,8 @@ namespace YamaPlaylistGuard
                     {
                         var created = PlaylistAccess.CreatePlaylist(container, name);
                         playlists.Add(created);
-                        _playlistIndex = playlists.Count - 1;
+                        _selected = created;
+                        _selectionMade = true;
                         _resultSummary = "「" + name + "」を作成しました。シーンを保存してください。";
                         _resultLines.Clear();
                         EndCreatePlaylist();
@@ -238,10 +294,14 @@ namespace YamaPlaylistGuard
             {
                 EditorGUILayout.LabelField("このリストの記録", _history.Count + " 件（" + HistoryFile.RelativePath + "）");
             }
+            if (_unsaved.Count > 0)
+                EditorGUILayout.HelpBox("履歴ファイルに保存できていない記録が " + _unsaved.Count + " 件あります。次に追加・取り込み・リセットで保存するときに再試行します。", MessageType.Warning);
+            string blockReason = _target != null ? AddBlockReason() : null;
+            if (blockReason != null) EditorGUILayout.HelpBox(blockReason, MessageType.Warning);
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (GUILayout.Button("再読み込み", GUILayout.ExpandWidth(false))) ReloadHistory();
-                using (new EditorGUI.DisabledScope(_history == null))
+                using (new EditorGUI.DisabledScope(_history == null || blockReason != null))
                 {
                     if (GUILayout.Button("既存の曲を履歴に取り込む", GUILayout.ExpandWidth(false))) ImportExistingTracks();
                 }
@@ -260,13 +320,13 @@ namespace YamaPlaylistGuard
         void ResetHistory()
         {
             // 他のプレイリストに対する外部の変更を上書きしないよう、最新のファイルから作る。
-            HistoryData latest = HistoryFile.Load(out string error);
-            if (error != null)
+            // 未保存の記録も統合し、他のリストの分はこの保存で書き込む。
+            HistoryIndex current = LoadLatestHistory(out string error);
+            if (current == null)
             {
                 EditorUtility.DisplayDialog("履歴の読み込みに失敗しました", error, "OK");
                 return;
             }
-            var current = new HistoryIndex(latest, _targetId, _legacyName);
             if (current.Count == 0)
             {
                 ReloadHistory();
@@ -284,6 +344,7 @@ namespace YamaPlaylistGuard
                 EditorUtility.DisplayDialog("履歴のリセットに失敗しました", error, "OK");
                 return;
             }
+            _unsaved.Clear();
             _data = remaining.Data;
             _history = remaining;
             _resultSummary = "「" + _target.PlayListName + "」の履歴をリセットしました。";
@@ -324,7 +385,7 @@ namespace YamaPlaylistGuard
             DrawRow(rect, _single);
             string check = DescribeSingleDuplicate();
             if (check != null) EditorGUILayout.HelpBox(check, MessageType.Warning);
-            using (new EditorGUI.DisabledScope(!CanAdd() || string.IsNullOrWhiteSpace(_single.Draft.Url)))
+            using (new EditorGUI.DisabledScope(!CanAdd() || !_single.Draft.HasUrl))
             {
                 if (GUILayout.Button("追加"))
                     RunAdd(new List<InputTrack> { _single.Draft.Snapshot(0) }, true);
@@ -381,7 +442,7 @@ namespace YamaPlaylistGuard
                 _bulkList.index = selected;
                 Repaint();
             }
-            using (new EditorGUI.DisabledScope(!CanAdd() || !_rows.Any(r => !string.IsNullOrWhiteSpace(r.Draft.Url))))
+            using (new EditorGUI.DisabledScope(!CanAdd() || !_rows.Any(r => r.Draft.HasUrl)))
             {
                 if (GUILayout.Button("一括追加"))
                     RunAdd(TrackDraft.Collect(_rows.Select(r => r.Draft)), false);
@@ -401,12 +462,12 @@ namespace YamaPlaylistGuard
 
         bool CanAdd()
         {
-            return !_busy && _history != null && _target != null;
+            return !_busy && _history != null && _target != null && AddBlockReason() == null;
         }
 
         string DescribeSingleDuplicate()
         {
-            if (_history == null || string.IsNullOrWhiteSpace(_single.Draft.Url)) return null;
+            if (_history == null || !_single.Draft.HasUrl) return null;
             List<PlanItem> plan = AddPlanner.Plan(
                 new[] { _single.Draft.Snapshot(0) },
                 _history,
@@ -473,7 +534,7 @@ namespace YamaPlaylistGuard
                 List<PlanItem> plan = AddPlanner.Plan(inputs, history, PlaylistAccess.ReadTrackKeys(target));
 
                 // 2. タイトルが空のYouTube動画はタイトルを取得
-                List<PlanItem> needTitle = plan.Where(p => p.Status == PlanStatus.Add &&
+                List<PlanItem> needTitle = plan.Where(p => p.Status == PlanStatus.Add && !p.Input.TitleEdited &&
                     string.IsNullOrEmpty(p.Input.Title) && UrlKey.TryGetYouTubeVideoId(p.Input.Url) != null).ToList();
                 for (int i = 0; i < needTitle.Count; i++)
                 {
@@ -491,26 +552,44 @@ namespace YamaPlaylistGuard
                 }
                 EditorUtility.ClearProgressBar();
 
-                // 3. 待っている間にシーンや履歴が変わっていても良いよう、もう一度判定する
+                // 3. 待っている間にシーンや履歴が変わっていても良いよう、最新の履歴ファイルを読み直してもう一度判定する
                 if (target == null || history != _history || target != _target)
                 {
                     _resultSummary = "追加先のプレイリストが見つからなくなりました。曲は追加していません。";
                     _resultLines = new List<string>();
                     return;
                 }
-                plan = AddPlanner.Plan(inputs, history, PlaylistAccess.ReadTrackKeys(target));
+                string blockReason = AddBlockReason();
+                if (blockReason != null)
+                {
+                    _resultSummary = blockReason + "曲は追加していません。";
+                    _resultLines = new List<string>();
+                    return;
+                }
+                HistoryIndex latest = LoadLatestHistory(out string loadError);
+                if (latest == null)
+                {
+                    _data = null;
+                    _history = null;
+                    _historyError = loadError;
+                    _resultSummary = "履歴ファイルを読み込めませんでした。曲は追加していません。";
+                    _resultLines = new List<string>();
+                    return;
+                }
+                plan = AddPlanner.Plan(inputs, latest, PlaylistAccess.ReadTrackKeys(target));
                 List<InputTrack> toAdd = plan.Where(p => p.Status == PlanStatus.Add).Select(p => p.Input).ToList();
 
                 // 4. 追加して履歴に記録
                 PlaylistAccess.AppendTracks(target, toAdd, mode);
                 DateTime now = DateTime.UtcNow;
-                foreach (InputTrack t in toAdd) history.Record(t.Url, t.Title, target.PlayListName, HistoryIndex.SourceAdded, now);
+                int firstNew = latest.Data.entries.Count;
+                foreach (InputTrack t in toAdd) latest.Record(t.Url, t.Title, target.PlayListName, HistoryIndex.SourceAdded, now);
 
                 string saveError = null;
-                if (toAdd.Count > 0 && !HistoryFile.Save(history, out saveError))
+                if (toAdd.Count > 0 && !SaveHistory(latest, firstNew, out saveError))
                 {
                     EditorUtility.DisplayDialog("YamaPlaylistGuard",
-                        "曲はプレイリストに追加しましたが、履歴を保存できませんでした。\n" + saveError, "OK");
+                        "曲はプレイリストに追加しましたが、履歴を保存できませんでした。記録は保持し、次の保存で再試行します。\n" + saveError, "OK");
                 }
 
                 // 5. 結果
@@ -568,21 +647,33 @@ namespace YamaPlaylistGuard
                     "取り込む", "やめる"))
                 return;
 
-            DateTime now = DateTime.UtcNow;
-            foreach (PlaylistTrack c in candidates)
-                _history.Record(c.Url, c.Title, _target.PlayListName, HistoryIndex.SourceImported, now);
-
-            string error;
-            if (HistoryFile.Save(_history, out error))
+            // 外部での変更を上書きしないよう、最新のファイルに記録する。
+            HistoryIndex latest = LoadLatestHistory(out string error);
+            if (latest == null)
             {
-                _resultSummary = candidates.Count + " 件を履歴に取り込みました。";
-                _resultLines = new List<string>();
+                EditorUtility.DisplayDialog("履歴の読み込みに失敗しました", error, "OK");
+                return;
+            }
+            DateTime now = DateTime.UtcNow;
+            int firstNew = latest.Data.entries.Count;
+            int imported = 0;
+            foreach (PlaylistTrack c in candidates)
+            {
+                if (latest.Record(c.Url, c.Title, _target.PlayListName, HistoryIndex.SourceImported, now)) imported++;
+            }
+
+            if (SaveHistory(latest, firstNew, out error))
+            {
+                _resultSummary = imported + " 件を履歴に取り込みました。";
             }
             else
             {
-                EditorUtility.DisplayDialog("YamaPlaylistGuard", error, "OK");
-                ReloadHistory(); // 保存できなかった分をメモリ上からも戻す
+                // 保存できなかった記録は保持し、次の保存で再試行する（追加時と同じ扱い）。
+                EditorUtility.DisplayDialog("YamaPlaylistGuard",
+                    "履歴を保存できませんでした。取り込んだ記録は保持し、次の保存で再試行します。\n" + error, "OK");
+                _resultSummary = imported + " 件を取り込みましたが、履歴ファイルへの保存に失敗しました（未保存として保持しています）。";
             }
+            _resultLines = new List<string>();
         }
 
         // ---------------------------------------------------------------- 表示用
@@ -597,6 +688,7 @@ namespace YamaPlaylistGuard
             switch (p.Status)
             {
                 case PlanStatus.SkipEmpty: return "URLが空です";
+                case PlanStatus.SkipInvalid: return "URLの途中に空白などが含まれています（1行に1つのURLだけを入力してください）";
                 case PlanStatus.SkipInHistory: return "履歴にあります（" + p.Detail + "）";
                 case PlanStatus.SkipInPlaylist: return "プレイリスト「" + p.Detail + "」に入っています";
                 case PlanStatus.SkipDuplicateInInput: return "今回の入力内で重複しています" + (string.IsNullOrEmpty(p.Detail) ? "" : "（行" + p.Detail + "）");

@@ -87,7 +87,7 @@ namespace YamaPlaylistGuard
                 SerializedProperty element = array.GetArrayElementAtIndex(start + i);
                 element.FindPropertyRelative("Mode").intValue = (int)mode;
                 element.FindPropertyRelative("Title").stringValue = tracks[i].Title ?? "";
-                element.FindPropertyRelative("Url").stringValue = tracks[i].Url.Trim();
+                element.FindPropertyRelative("Url").stringValue = UrlKey.Clean(tracks[i].Url);
                 element.FindPropertyRelative("Clip").objectReferenceValue = null;
             }
             Undo.SetCurrentGroupName("YamaPlaylistGuard: 曲を追加");

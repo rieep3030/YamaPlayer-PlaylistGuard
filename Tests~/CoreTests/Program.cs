@@ -20,6 +20,7 @@ static class Program
         TrackDraftTests();
         PlannerTests();
         HistoryTests();
+        FixTests.Run((name, expected, actual) => Eq(name, expected, actual));
         Console.WriteLine("passed " + _passed + ", failed " + _failed);
         return _failed == 0 ? 0 : 1;
     }
