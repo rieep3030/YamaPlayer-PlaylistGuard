@@ -108,6 +108,9 @@ namespace YamaPlaylistGuard
             EditorGUILayout.LabelField("選択中", selected.Count + " 曲（Ctrl / Shift + クリックで複数選択）");
 
             var others = playlists.Where(p => p != target).ToList();
+            // 見つからなくなった移動先（削除・移動元と同じになった・別のプレイヤーに切り替えた等）は未選択に戻す。
+            // 候補が 0 件のときも戻すため、件数による分岐の前で行う。
+            if (!others.Contains(_moveDestination)) _moveDestination = null;
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (others.Count == 0)
@@ -116,8 +119,6 @@ namespace YamaPlaylistGuard
                 }
                 else
                 {
-                    // 見つからなくなった移動先（削除・移動元と同じになった等）は未選択に戻す。
-                    if (!others.Contains(_moveDestination)) _moveDestination = null;
                     var names = new List<string> { "（移動先を選んでください）" };
                     names.AddRange(others.Select(p => (others.IndexOf(p) + 1) + ". " + p.PlayListName + " (" + (p.Tracks != null ? p.Tracks.Length : 0) + ")"));
                     int chosen = EditorGUILayout.Popup("移動先", others.IndexOf(_moveDestination) + 1, names.ToArray());
@@ -187,7 +188,8 @@ namespace YamaPlaylistGuard
 
         void MoveSelectedTracks(PlayList source, PlayList dest, List<int> indices, List<PlayList> playlists)
         {
-            if (EditBlockReason() != null || source == null || dest == null || source == dest) return;
+            // 表示中のプレイヤーにないプレイリスト（以前のプレイヤーの移動先など）へは移動しない。
+            if (EditBlockReason() != null || source == null || dest == null || source == dest || !playlists.Contains(dest)) return;
             string destId = TargetIdOf(dest, out bool temporary);
             if (temporary)
             {
