@@ -54,6 +54,16 @@
           "hideInEditor": false,
           "url": "https://raw.githubusercontent.com/rieep3030/YamaPlayer-PlaylistGuard/vpm/YamaPlaylistGuard-0.3.2.zip",
           "zipSHA256": "f537f0f8e4e9bec93d9b1b69c5b9962e99f43fe6af877f34a1db79ec95177465"
+        },
+        "0.5.1": {
+          "name": "io.github.rieep3030.yamaplayer-playlistaddon",
+          "displayName": "YamaPlaylistGuard",
+          "version": "0.5.1",
+          "unity": "2022.3",
+          "description": "YamaPlayer 1.5.22 のプレイリストごとに重複を防ぎ、YouTubeのタイトルとサムネイルを表示するエディタ拡張。",
+          "hideInEditor": false,
+          "url": "https://raw.githubusercontent.com/rieep3030/YamaPlayer-PlaylistGuard/vpm/YamaPlaylistGuard-0.5.1.zip",
+          "zipSHA256": "e4c56f20b7cc27ec27495ed631e2bff1c3ae7fa516485b2adaff5975ff258cb0"
         }
       }
     }
