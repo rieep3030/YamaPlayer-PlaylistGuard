@@ -1,7 +1,7 @@
 {
   "name": "io.github.rieep3030.yamaplayer-playlistaddon",
   "displayName": "YamaPlaylistGuard",
-  "version": "0.5.2",
+  "version": "0.6.0",
   "unity": "2022.3",
   "description": "YamaPlayer 1.5.22 のプレイリストごとに重複を防ぎ、YouTubeのタイトルとサムネイルを表示するエディタ拡張。",
   "hideInEditor": false
