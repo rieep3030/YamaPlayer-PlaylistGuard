@@ -5,6 +5,7 @@ using UnityEditor;
 using UnityEditorInternal;
 using UnityEngine;
 using Yamadev.YamaStream.Script;
+using VideoPlayerType = Yamadev.YamaStream.VideoPlayerType;
 using YamaPlaylistGuard.Core;
 
 namespace YamaPlaylistGuard
@@ -18,6 +19,10 @@ namespace YamaPlaylistGuard
         PlayList _trackTarget;
         SerializedObject _trackObject;
         ReorderableList _trackList;
+        int[] _selectionBeforeClick;
+        const int MaxEditPreviews = 48;
+        readonly Dictionary<string, Thumbnail> _editPreviews = new Dictionary<string, Thumbnail>();
+        readonly HashSet<string> _visibleVideoIds = new HashSet<string>();
         // 移動先は参照で持つ（番号で持つと、プレイリストの並べ替え後に別のリストを指すため）。
         PlayList _moveDestination;
 
@@ -30,17 +35,17 @@ namespace YamaPlaylistGuard
             return null;
         }
 
-        void DrawEditTab()
+        void DrawEditTab(List<PlayList> playlists)
         {
+            if (Event.current.type == EventType.Repaint) _visibleVideoIds.Clear();
             if (_player == null) return;
-            var playlists = PlaylistAccess.GetPlaylists(_player);
             string block = EditBlockReason();
             if (block != null) EditorGUILayout.HelpBox(block, MessageType.Warning);
             using (new EditorGUI.DisabledScope(block != null))
             {
                 DrawPlaylistOrder(playlists);
                 EditorGUILayout.Space();
-                DrawTrackList(playlists);
+                DrawTrackList();
             }
         }
 
@@ -89,7 +94,7 @@ namespace YamaPlaylistGuard
 
         // ------------------------------------------------------ 曲の一覧
 
-        void DrawTrackList(List<PlayList> playlists)
+        void DrawTrackList()
         {
             PlayList target = _target;
             if (target == null)
@@ -101,11 +106,42 @@ namespace YamaPlaylistGuard
                 BuildTrackList(target);
 
             _trackObject.Update();
+            // Unity は MouseDown で選択を置き換えるため、押す前の状態を保存し、
+            // ドラッグせずに離したときだけ再クリックした 1 行を解除する。
+            Event evt = Event.current;
+            if (evt.type == EventType.MouseDown)
+                _selectionBeforeClick = GUI.enabled && evt.button == 0 && !evt.control && !evt.command && !evt.shift && !evt.alt
+                    ? _trackList.selectedIndices.ToArray() : null;
             _trackList.DoLayoutList();
             _trackObject.ApplyModifiedProperties();
 
+            // 画面外の画像を無制限に保持しない。取得中の応答も Release で無効にする。
+            if (evt.type == EventType.Repaint && _editPreviews.Count > MaxEditPreviews && _editPreviews.Count > _visibleVideoIds.Count)
+            {
+                foreach (string id in _editPreviews.Keys.Where(id => !_visibleVideoIds.Contains(id)).ToArray())
+                {
+                    _editPreviews[id].Release();
+                    _editPreviews.Remove(id);
+                }
+            }
+        }
+
+        void ToggleClickedTrack(ReorderableList list)
+        {
+            int[] before = _selectionBeforeClick;
+            _selectionBeforeClick = null;
+            int clicked = list.index;
+            if (before == null || !before.Contains(clicked)) return;
+            list.ClearSelection();
+            foreach (int i in before)
+                if (i != clicked && i >= 0 && i < list.count) list.Select(i, true);
+            Repaint();
+        }
+
+        void DrawTrackActions(PlayList target, List<PlayList> playlists)
+        {
             List<int> selected = SelectedTrackIndices();
-            EditorGUILayout.LabelField("選択中", selected.Count + " 曲（Ctrl / Shift + クリックで複数選択）");
+            EditorGUILayout.LabelField(selected.Count + " 曲選択中　再クリックで解除・Ctrl（⌘）/ Shift で複数選択", EditorStyles.miniLabel);
 
             var others = playlists.Where(p => p != target).ToList();
             // 見つからなくなった移動先（削除・移動元と同じになった・別のプレイヤーに切り替えた等）は未選択に戻す。
@@ -120,9 +156,9 @@ namespace YamaPlaylistGuard
                 else
                 {
                     var names = new List<string> { "（移動先を選んでください）" };
-                    names.AddRange(others.Select(p => (others.IndexOf(p) + 1) + ". " + p.PlayListName + " (" + (p.Tracks != null ? p.Tracks.Length : 0) + ")"));
+                    names.AddRange(others.Select((p, i) => (i + 1) + ". " + p.PlayListName + " (" + (p.Tracks != null ? p.Tracks.Length : 0) + ")"));
                     int chosen = EditorGUILayout.Popup("移動先", others.IndexOf(_moveDestination) + 1, names.ToArray());
-                    _moveDestination = chosen > 0 ? others[chosen - 1] : null;
+                    _moveDestination = chosen > 0 && chosen <= others.Count ? others[chosen - 1] : null;
                 }
                 using (new EditorGUI.DisabledScope(selected.Count == 0 || _moveDestination == null))
                 {
@@ -142,24 +178,34 @@ namespace YamaPlaylistGuard
 
         void BuildTrackList(PlayList target)
         {
+            DisposeTrackList();
             _trackTarget = target;
             _trackObject = new SerializedObject(target);
             SerializedProperty tracks = _trackObject.FindProperty("tracks");
             _trackList = new ReorderableList(_trackObject, tracks, true, true, false, false)
             {
                 multiSelect = true,
-                elementHeight = EditorGUIUtility.singleLineHeight * 2 + 6,
+                elementHeight = 66,
+                onMouseDragCallback = list => _selectionBeforeClick = null,
+                onMouseUpCallback = ToggleClickedTrack,
                 drawHeaderCallback = rect =>
                     EditorGUI.LabelField(rect, "「" + _trackTarget.PlayListName + "」の曲（ドラッグで並べ替え）", EditorStyles.boldLabel),
                 drawElementCallback = (rect, index, active, focused) =>
                 {
+                    // DoLayoutList は画面外の行にもコールバックを呼ぶ。
+                    if (Event.current.type != EventType.Repaint || rect.yMax < _editScroll.y ||
+                        rect.yMin > _editScroll.y + position.height) return;
                     SerializedProperty element = tracks.GetArrayElementAtIndex(index);
                     string title = element.FindPropertyRelative("Title").stringValue;
                     string url = element.FindPropertyRelative("Url").stringValue;
-                    var line = new Rect(rect.x, rect.y + 2, rect.width, EditorGUIUtility.singleLineHeight);
+                    bool local = element.FindPropertyRelative("Mode").intValue == (int)VideoPlayerType.LocalFile;
+                    var clip = local ? element.FindPropertyRelative("Clip").objectReferenceValue : null;
+                    var preview = new Rect(rect.xMax - 84, rect.y + 3, 80, 60);
+                    DrawTrackPreview(preview, local ? null : UrlKey.TryGetYouTubeVideoId(url), clip);
+                    var line = new Rect(rect.x, rect.y + 10, Mathf.Max(0, rect.width - 92), EditorGUIUtility.singleLineHeight);
                     EditorGUI.LabelField(line, (index + 1) + ". " + (string.IsNullOrEmpty(title) ? "（タイトルなし）" : title));
-                    line.y += EditorGUIUtility.singleLineHeight + 2;
-                    EditorGUI.LabelField(line, url, EditorStyles.miniLabel);
+                    line.y += line.height + 3;
+                    EditorGUI.LabelField(line, local ? (clip != null ? clip.name : "Clip なし") : url, EditorStyles.miniLabel);
                 },
                 onReorderCallback = list =>
                 {
@@ -170,6 +216,42 @@ namespace YamaPlaylistGuard
             };
         }
 
+        void DrawTrackPreview(Rect rect, string videoId, UnityEngine.Object clip)
+        {
+            Texture2D texture = null;
+            string status = "画像なし";
+            if (clip != null)
+            {
+                // Unity が所有するプレビューは破棄しない。
+                texture = AssetPreview.GetAssetPreview(clip);
+                if (texture == null)
+                {
+                    texture = AssetPreview.GetMiniThumbnail(clip);
+                    if (AssetPreview.IsLoadingAssetPreview(clip.GetInstanceID())) Repaint();
+                }
+            }
+            else if (videoId != null)
+            {
+                _visibleVideoIds.Add(videoId);
+                if (!_editPreviews.TryGetValue(videoId, out Thumbnail preview))
+                {
+                    preview = new Thumbnail { PendingId = videoId };
+                    _editPreviews.Add(videoId, preview);
+                }
+                texture = preview.Texture;
+                status = preview.Status;
+            }
+            if (texture != null) GUI.DrawTexture(rect, texture, ScaleMode.ScaleToFit);
+            else EditorGUI.LabelField(rect, status, EditorStyles.centeredGreyMiniLabel);
+        }
+
+        void ReleaseEditPreviews()
+        {
+            foreach (Thumbnail preview in _editPreviews.Values) preview.Release();
+            _editPreviews.Clear();
+            _visibleVideoIds.Clear();
+        }
+
         List<int> SelectedTrackIndices()
         {
             if (_trackList == null) return new List<int>();
@@ -177,10 +259,18 @@ namespace YamaPlaylistGuard
             return _trackList.selectedIndices.Where(i => i >= 0 && i < count).Distinct().OrderBy(i => i).ToList();
         }
 
+        void DisposeTrackList()
+        {
+            _selectionBeforeClick = null;
+            _trackList = null;
+            _trackTarget = null;
+            _trackObject?.Dispose();
+            _trackObject = null;
+        }
+
         void ResetTrackList()
         {
-            if (_trackList != null) _trackList.ClearSelection();
-            _trackObject = null; // 次の描画で作り直す
+            DisposeTrackList();
             GUI.FocusControl(null);
         }
 
