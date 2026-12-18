@@ -12,10 +12,55 @@ namespace YamaPlaylistGuard
     // シーンを保存するまでは新規リストに永続 ID がないため、参照を Undo 対象にする。
     internal sealed class PlaylistSync : ScriptableSingleton<PlaylistSync>
     {
+        // PlayList コンポーネントが破棄された後も、元のコンテナと保存前の名前を参照できるようにする。
+        [Serializable]
+        sealed class Anchor
+        {
+            [SerializeField] PlayListContainer container;
+            [SerializeField] string uniqueName;
+            [SerializeField] List<PlayList> previous = new List<PlayList>();
+
+            public void Remember(PlayList item)
+            {
+                container = item.transform.parent.GetComponent<PlayListContainer>();
+                PlaylistAccess.CollectPlaylists(container, previous);
+                string name = item.PlayListName;
+                uniqueName = SyncPlanner.UniqueByName(previous, name, p => p.PlayListName) == item ? name : null;
+            }
+
+            public void Recover(ref PlayList item)
+            {
+                if (item != null || container == null) return;
+                var current = new List<PlayList>();
+                PlaylistAccess.CollectPlaylists(container, current);
+                var replacement = SyncPlanner.Replacement(uniqueName, previous, current,
+                    p => p != null, p => p.PlayListName, p => instance.Find(p) != null);
+                if (replacement == null)
+                {
+                    // 後から作成された無関係な同名リストに接続しない。
+                    Debug.LogWarning("YamaPlaylistGuard: 元のリストを特定できず、同期を停止しました。リストを選び直して同期を設定してください。", container);
+                    container = null;
+                    return;
+                }
+                item = replacement;
+                Remember(item);
+                Notify(null);
+            }
+        }
+
         [Serializable]
         internal class Pair
         {
             public PlayList left, right;
+            [SerializeField] Anchor leftAnchor = new Anchor();
+            [SerializeField] Anchor rightAnchor = new Anchor();
+
+            public void RecoverEndpoints()
+            {
+                leftAnchor.Recover(ref left);
+                rightAnchor.Recover(ref right);
+            }
+
             [SerializeField] string baseline;
             public bool conflict;
 
@@ -35,7 +80,11 @@ namespace YamaPlaylistGuard
 
             public void Refresh(PlayList winner = null)
             {
-                if (!Valid || EditorApplication.isPlayingOrWillChangePlaymode) return;
+                if (EditorApplication.isPlayingOrWillChangePlaymode) return;
+                RecoverEndpoints();
+                if (!Valid) return;
+                leftAnchor.Remember(left);
+                rightAnchor.Remember(right);
                 using (var a = new SerializedObject(left))
                 using (var b = new SerializedObject(right))
                 {
@@ -86,6 +135,8 @@ namespace YamaPlaylistGuard
             EditorSceneManager.sceneOpened += (scene, mode) => instance.Load(scene);
             EditorSceneManager.sceneClosed += scene =>
             {
+                if (!EditorApplication.isPlayingOrWillChangePlaymode)
+                    foreach (var pair in instance.pairs) pair.RecoverEndpoints();
                 instance.loaded.Remove(scene.handle);
                 instance.pairs.RemoveAll(p => p.left == null || p.right == null || p.left.gameObject.scene == scene);
             };
@@ -146,6 +197,7 @@ namespace YamaPlaylistGuard
         internal void Connect(PlayList left, PlayList right)
         {
             Load(left.gameObject.scene);
+            foreach (var existing in pairs) existing.RecoverEndpoints();
             var pair = new Pair { left = left, right = right };
             if (!pair.Valid || Find(left) != null || Find(right) != null)
                 throw new InvalidOperationException("同期先を選び直してください。");

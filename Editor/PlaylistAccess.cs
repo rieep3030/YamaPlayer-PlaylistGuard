@@ -18,16 +18,20 @@ namespace YamaPlaylistGuard
     {
         public static List<PlayList> GetPlaylists(YamaPlayer player)
         {
-            List<PlayList> results = new List<PlayList>();
-            if (player == null) return results;
-            PlayListContainer container = player.GetComponentInChildren<PlayListContainer>(true);
-            if (container == null) return results;
+            var results = new List<PlayList>();
+            if (player != null) CollectPlaylists(player.GetComponentInChildren<PlayListContainer>(true), results);
+            return results;
+        }
+
+        internal static void CollectPlaylists(PlayListContainer container, List<PlayList> results)
+        {
+            results.Clear();
+            if (container == null) return;
             for (int i = 1; i < container.transform.childCount; i++)
             {
                 PlayList li = container.transform.GetChild(i).GetComponent<PlayList>();
                 if (li != null) results.Add(li);
             }
-            return results;
         }
 
         public static PlayList CreatePlaylist(PlayListContainer container, string name)

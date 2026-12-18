@@ -31,6 +31,22 @@ static class Program
 
     static void SyncTests()
     {
+        // null は本体の保存で破棄された旧リスト。並べ替え後も同名の新しいリストだけを選ぶ。
+        string[] destroyed = { null, null };
+        string[] rebuilt = { "B", "A" };
+        string Recover(string name, string[] old, string[] current, string linked = null) =>
+            SyncPlanner.Replacement(name, old, current, p => p != null, p => p, p => p == linked);
+        Eq("全件再生成後に名前で復旧", "A", Recover("A", destroyed, rebuilt));
+        Eq("逆側も独立して復旧", "B", Recover("B", destroyed, rebuilt));
+        Eq("再生成前の重複を拒否", null, SyncPlanner.UniqueByName(new[] { "A", "A" }, "A", p => p));
+        Eq("旧名が不明なら復旧しない", null, Recover(null, destroyed, rebuilt));
+        Eq("再生成後の重複を拒否", null, Recover("A", destroyed, new[] { "A", "A" }));
+        Eq("名前変更や削除で位置に頼らない", null, Recover("A", destroyed, new[] { "C", "B" }));
+        Eq("別の同期ペアを奪わない", null, Recover("A", destroyed, rebuilt, "A"));
+        Eq("一部削除では復旧しない", null, Recover("A", new[] { null, "B" }, rebuilt));
+        Eq("保存前の情報がない場合", null, Recover("A", Array.Empty<string>(), rebuilt));
+        Eq("空白名を拒否", null, Recover(" ", destroyed, new[] { " " }));
+
         Eq("同期 初回一致", SyncAction.Equal, SyncPlanner.Decide(null, "A", "A"));
         Eq("同期 初回不一致", SyncAction.Conflict, SyncPlanner.Decide(null, "A", "B"));
         Eq("同期 左で追加", SyncAction.CopyLeft, SyncPlanner.Decide("A", "AB", "A"));

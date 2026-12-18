@@ -46,6 +46,7 @@ namespace YamaPlaylistGuard
             var updated = new List<Entry>();
             foreach (var pair in pairs)
             {
+                pair.RecoverEndpoints();
                 if (!pair.Valid || pair.left.gameObject.scene != scene) continue;
                 var left = GlobalObjectId.GetGlobalObjectIdSlow(pair.left);
                 var right = GlobalObjectId.GetGlobalObjectIdSlow(pair.right);
