@@ -167,8 +167,9 @@ namespace YamaPlaylistGuard
 
         static async Task<Result> RunAsync(string playlistUrl)
         {
+            // --ignore-config: 利用者の設定ファイルや一時フォルダに置かれた yt-dlp.conf の影響を受けないようにする。
             var info = new ProcessStartInfo(ExecutablePath,
-                "--flat-playlist -j --no-warnings --extractor-args \"youtube:lang=ja\" \"" + playlistUrl + "\"")
+                "--ignore-config --flat-playlist -j --no-warnings --extractor-args \"youtube:lang=ja\" \"" + playlistUrl + "\"")
             {
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
