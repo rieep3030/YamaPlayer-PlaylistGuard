@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEditorInternal;
+using Yamadev.YamaStream;
 using UnityEngine;
 using Yamadev.YamaStream.Script;
 using VideoPlayerType = Yamadev.YamaStream.VideoPlayerType;
@@ -25,6 +27,12 @@ namespace YamaPlaylistGuard
         readonly HashSet<string> _visibleVideoIds = new HashSet<string>();
         // 移動先は参照で持つ（番号で持つと、プレイリストの並べ替え後に別のリストを指すため）。
         PlayList _moveDestination;
+        YamaPlayer _copyPlayer;
+        PlayList _copySource;
+        string _copyName;
+        bool _showCopy;
+        bool _syncCopy;
+        PlayList _syncExisting;
 
         string EditBlockReason()
         {
@@ -44,8 +52,121 @@ namespace YamaPlaylistGuard
             using (new EditorGUI.DisabledScope(block != null))
             {
                 DrawPlaylistOrder(playlists);
+                if (_target != null && _target == _selected) DrawPlaylistCopy(_target);
                 EditorGUILayout.Space();
                 DrawTrackList();
+            }
+        }
+
+        static bool IsScenePlayer(YamaPlayer player)
+        {
+            return player != null && !EditorUtility.IsPersistent(player) && player.gameObject.scene.isLoaded
+                && !EditorSceneManager.IsPreviewSceneObject(player.gameObject)
+                && PrefabStageUtility.GetPrefabStage(player.gameObject) == null;
+        }
+
+        void DrawPlaylistCopy(PlayList source)
+        {
+            var sync = PlaylistSync.instance;
+            var pair = sync.Find(source);
+            if (pair != null)
+            {
+                var other = pair.Other(source);
+                using (new EditorGUI.DisabledScope(true))
+                    EditorGUILayout.ObjectField("同期相手", other, typeof(PlayList), true);
+                if (!pair.Valid)
+                    EditorGUILayout.HelpBox("同期相手が見つからないか、配置が変わったため同期を停止しています。", MessageType.Warning);
+                else if (pair.conflict)
+                {
+                    EditorGUILayout.HelpBox("両側の内容が異なるため同期を停止しています。残す方を選び、もう一方を上書きしてください。", MessageType.Warning);
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        if (GUILayout.Button("このリストを残す")) ResolveConflict(pair, source);
+                        if (GUILayout.Button("相手のリストを残す")) ResolveConflict(pair, other);
+                    }
+                }
+                if (GUILayout.Button("同期を解除（両方のリストを残す）"))
+                {
+                    sync.Disconnect(source);
+                    ShowNotification(new GUIContent("同期を解除しました。シーンを保存してください。"));
+                    return;
+                }
+            }
+
+            _showCopy = EditorGUILayout.Foldout(_showCopy, "別の YamaPlayer にコピー・双方向同期", true);
+            if (!_showCopy) return;
+            if (_copySource != source)
+            {
+                _copySource = source;
+                _copyName = source.PlayListName;
+                _syncExisting = null;
+            }
+            _copyPlayer = (YamaPlayer)EditorGUILayout.ObjectField("コピー先", _copyPlayer, typeof(YamaPlayer), true);
+            if (pair == null) _syncCopy = EditorGUILayout.Toggle("双方向同期", _syncCopy);
+            bool link = pair == null && _syncCopy;
+            var lists = PlaylistAccess.GetPlaylists(_copyPlayer);
+            if (link)
+            {
+                EditorGUILayout.HelpBox("同じシーン内の 2 リストで曲の追加・削除・曲順と YouTube ID を同期します。名前と履歴は個別です。", MessageType.Info);
+                var labels = new List<string> { "新規コピーを作成" };
+                labels.AddRange(lists.Select((p, i) => (i + 1) + ". " + p.PlayListName + " (" + (p.Tracks?.Length ?? 0) + " 曲)"));
+                int index = EditorGUILayout.Popup("同期先", lists.IndexOf(_syncExisting) + 1, labels.ToArray());
+                _syncExisting = index > 0 ? lists[index - 1] : null;
+            }
+            bool existing = link && _syncExisting != null;
+            if (!existing) _copyName = EditorGUILayout.TextField("コピー先のリスト名", _copyName);
+            string name = existing ? _syncExisting.PlayListName : (_copyName ?? "").Trim();
+            var container = _copyPlayer != null ? _copyPlayer.GetComponentInChildren<PlayListContainer>(true) : null;
+            string reason = null;
+            if (_copyPlayer == null)
+                reason = "Hierarchy からコピー先の YamaPlayer を指定してください。";
+            else if (!IsScenePlayer(_player) || !IsScenePlayer(_copyPlayer))
+                reason = "コピー元とコピー先にはシーン上の YamaPlayer を指定してください。";
+            else if (_copyPlayer == _player || (container != null && container.transform == source.transform.parent))
+                reason = "別の YamaPlayer を指定してください。";
+            else if (container == null || container.transform.childCount == 0)
+                reason = "コピー先に標準の PlayListContainer がありません。";
+            else if (link && source.gameObject.scene != _copyPlayer.gameObject.scene)
+                reason = "双方向同期には同じシーンの YamaPlayer を指定してください。";
+            else if (existing && sync.Find(_syncExisting) != null)
+                reason = "選択したリストはすでに同期中です。先に同期を解除してください。";
+            else if (!existing && name.Length == 0)
+                reason = "コピー先のリスト名を入力してください。";
+            else if (!existing && lists.Any(p => p.PlayListName == name))
+                reason = "コピー先に同名のリストがあります。別の名前を入力してください。";
+
+            if (reason != null)
+                EditorGUILayout.HelpBox(reason, _copyPlayer == null ? MessageType.Info : MessageType.Warning);
+            using (new EditorGUI.DisabledScope(reason != null || EditorApplication.isPlayingOrWillChangePlaymode))
+            {
+                string label = existing ? "既存リストと双方向同期を開始" : link ? "全曲コピーして双方向同期を開始" : "「" + source.PlayListName + "」を全曲コピー";
+                if (!GUILayout.Button(label)) return;
+                if (existing)
+                {
+                    int choice = EditorUtility.DisplayDialogComplex("最初に使うリストを選択",
+                        "選んだ側の全曲と YouTube ID で、もう一方を上書きします。以降はどちらの編集も反映されます。",
+                        "コピー元を使う（" + (source.Tracks?.Length ?? 0) + " 曲）", "キャンセル",
+                        "コピー先を使う（" + (_syncExisting.Tracks?.Length ?? 0) + " 曲）");
+                    if (choice == 1) return;
+                    if (choice == 0) sync.Connect(source, _syncExisting);
+                    else sync.Connect(_syncExisting, source);
+                }
+                else PlaylistAccess.CreatePlaylist(container, name, source, link);
+                if (link) _showCopy = _syncCopy = false;
+                _resultSummary = link ? "双方向同期を開始しました。シーンを保存してください。"
+                    : _copyPlayer.name + " に「" + name + "」をコピーしました。コピー先のシーンを保存してください。";
+                _resultLines.Clear();
+                ShowNotification(new GUIContent(_resultSummary));
+            }
+        }
+
+        static void ResolveConflict(PlaylistSync.Pair pair, PlayList winner)
+        {
+            if (EditorUtility.DisplayDialog("同期を再開",
+                "「" + winner.PlayListName + "」の全曲と YouTube ID で、もう一方を上書きしますか？", "上書き", "キャンセル"))
+            {
+                Undo.RegisterCompleteObjectUndo(PlaylistSync.instance, "YamaPlaylistGuard: 同期を再開");
+                pair.Refresh(winner);
             }
         }
 
