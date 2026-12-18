@@ -8,6 +8,7 @@ using UnityEngine.Networking;
 using Yamadev.YamaStream;
 using Yamadev.YamaStream.Script;
 using YamaPlaylistGuard.Core;
+using YouTubePlaylist = YamaPlaylistGuard.Core.YouTubePlaylist;
 
 namespace YamaPlaylistGuard
 {
