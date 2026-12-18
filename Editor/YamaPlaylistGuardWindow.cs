@@ -11,7 +11,8 @@ using YamaPlaylistGuard.Core;
 
 namespace YamaPlaylistGuard
 {
-    public class YamaPlaylistGuardWindow : EditorWindow
+    // 「プレイリスト編集」タブは YamaPlaylistGuardWindow.EditTab.cs。
+    public partial class YamaPlaylistGuardWindow : EditorWindow
     {
         const double TitleFetchDelaySeconds = 0.6;
 
@@ -29,6 +30,9 @@ namespace YamaPlaylistGuard
         [SerializeField] PlayList _selected;
         // 一度でも選択したか。選んだリストが見つからなくなったとき、先頭へ黙って移さず「未選択」にするため。
         [SerializeField] bool _selectionMade;
+        // 0 = 曲を追加、1 = プレイリスト編集
+        [SerializeField] int _tab;
+        static readonly string[] TabLabels = { "曲を追加", "プレイリスト編集" };
         int _modeIndex; // ModeValues[0] = AVProVideoPlayer（YamaPlayer 1.5.22 のエディタの既定値と同じ）
 
         // 履歴
@@ -118,7 +122,8 @@ namespace YamaPlaylistGuard
         }
 
         // firstNew 以降の要素が今回の記録。保存に失敗したら未保存として保持し、次の保存で再試行する。
-        bool SaveHistory(HistoryIndex index, int firstNew, out string error)
+        // isCurrent が false（移動先など、表示中ではないリストの履歴）なら、表示側の履歴は次の描画で作り直す。
+        bool SaveHistory(HistoryIndex index, int firstNew, out string error, bool isCurrent = true)
         {
             List<HistoryEntry> entries = index.Data.entries;
             List<HistoryEntry> added = entries.GetRange(firstNew, entries.Count - firstNew);
@@ -130,7 +135,7 @@ namespace YamaPlaylistGuard
                     if (!_unsaved.Contains(e)) _unsaved.Add(e);
             }
             _data = index.Data;
-            _history = index;
+            _history = isCurrent ? index : null;
             _historyError = null;
             return saved;
         }
@@ -142,6 +147,14 @@ namespace YamaPlaylistGuard
             if (_targetIsTemporary)
                 return "未保存のシーン、または保存前のプレイリストです。シーンを保存してから追加してください（保存前の記録は保存後に照合されないため）。";
             return null;
+        }
+
+        // 履歴の照合に使うプレイリストの ID。未保存シーン・保存前のオブジェクトでは一時 ID になり、temporary が true。
+        static string TargetIdOf(PlayList target, out bool temporary)
+        {
+            var id = GlobalObjectId.GetGlobalObjectIdSlow(target);
+            temporary = id.targetObjectId == 0 || string.IsNullOrEmpty(target.gameObject.scene.path);
+            return temporary ? SessionId(target) : id.ToString();
         }
 
         static string SessionId(PlayList target)
@@ -164,9 +177,7 @@ namespace YamaPlaylistGuard
                 return;
             }
 
-            var id = GlobalObjectId.GetGlobalObjectIdSlow(_target);
-            _targetIsTemporary = id.targetObjectId == 0 || string.IsNullOrEmpty(_target.gameObject.scene.path);
-            string targetId = _targetIsTemporary ? SessionId(_target) : id.ToString();
+            string targetId = TargetIdOf(_target, out _targetIsTemporary);
             string name = _target.PlayListName;
             string legacyName = playlists.Count(p => p.PlayListName == name) == 1 ? name : null;
             if (_history != null && targetId == _targetId && legacyName == _legacyName) return;
@@ -179,16 +190,27 @@ namespace YamaPlaylistGuard
 
         void OnGUI()
         {
+            using (new EditorGUI.DisabledScope(_busy))
+            {
+                _tab = GUILayout.Toolbar(_tab, TabLabels);
+            }
             _mainScroll = EditorGUILayout.BeginScrollView(_mainScroll);
             using (new EditorGUI.DisabledScope(_busy))
             {
                 DrawTarget();
                 EditorGUILayout.Space();
-                DrawHistory();
-                EditorGUILayout.Space();
-                DrawSingle();
-                EditorGUILayout.Space();
-                DrawBulk();
+                if (_tab == 1)
+                {
+                    DrawEditTab();
+                }
+                else
+                {
+                    DrawHistory();
+                    EditorGUILayout.Space();
+                    DrawSingle();
+                    EditorGUILayout.Space();
+                    DrawBulk();
+                }
             }
             EditorGUILayout.Space();
             DrawResult();
@@ -197,7 +219,7 @@ namespace YamaPlaylistGuard
 
         void DrawTarget()
         {
-            EditorGUILayout.LabelField("追加先", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField(_tab == 1 ? "編集するプレイヤー" : "追加先", EditorStyles.boldLabel);
             var player = (YamaPlayer)EditorGUILayout.ObjectField("YamaPlayer", _player, typeof(YamaPlayer), true);
             if (player != _player)
             {

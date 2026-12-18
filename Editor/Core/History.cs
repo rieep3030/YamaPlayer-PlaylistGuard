@@ -57,6 +57,8 @@ namespace YamaPlaylistGuard.Core
     {
         public const string SourceAdded = "added";
         public const string SourceImported = "imported";
+        /// <summary>別のプレイリストから移動してきた曲。</summary>
+        public const string SourceMoved = "moved";
 
         readonly HistoryData _data;
         readonly Dictionary<string, HistoryEntry> _byKey = new Dictionary<string, HistoryEntry>();
