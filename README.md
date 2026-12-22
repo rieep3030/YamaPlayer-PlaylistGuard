@@ -161,3 +161,9 @@ Editor/
   YamaPlaylistGuardWindow.EditTab.cs  エディタウィンドウ（プレイリスト編集）
 Tests~/CoreTests/             Editor/Core のテスト（Unityは読み込みません）
 ```
+
+## ライセンス
+
+YamaPlaylistGuard は [MIT License](LICENSE) で公開しています。
+
+連携する外部プログラム（YamaPlayer、yt-dlp）は同梱しておらず、それぞれの利用条件が適用されます。詳細は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) を参照してください。
